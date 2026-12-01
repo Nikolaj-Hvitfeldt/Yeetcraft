@@ -1,10 +1,17 @@
 import type { QueryClient } from '@tanstack/react-query'
-import type { PlayerStatsResponse } from '../../api/types'
+import type { DeathEvent, PlayerStatsResponse } from '../../api/types'
 import { getUserFacingErrorMessage } from '../../utils/api-error'
 import { applyPendingStatsWritesToQueryCache } from './apply-pending-to-cache'
+import { invalidateCorrectionQueries } from './reconcile-corrections'
 import { invalidateSetPlayerStatsQueries } from './reconcile-queries'
 import { withExpectedRevision } from './merge'
-import { findWriteById, removeWriteByDedupeKey, requeueConflictedWrite, updateWrite } from './store'
+import {
+  findWriteById,
+  removeWriteByDedupeKey,
+  requeueConflictedCorrection,
+  requeueConflictedWrite,
+  updateWrite,
+} from './store'
 import { syncOutbox } from './sync'
 import type { SetPlayerStatsBatchRequest } from './types'
 
@@ -108,6 +115,45 @@ export async function discardConflictedWrite(
   await removeWriteByDedupeKey(write.dedupeKey)
   if (write.type === 'set-player-stats') {
     await invalidateSetPlayerStatsQueries(queryClient, write.payload)
+  } else {
+    await invalidateCorrectionQueries(queryClient, write.context)
   }
   return true
+}
+
+export type ReapplyCorrectionResult =
+  { ok: true; alreadyApplied: boolean } | { ok: false; reason: 'not_found' | 'fetch_failed' }
+
+/**
+ * "Re-apply my change" for a conflicted reclassification: load the event
+ * fresh from the server, keep the category the editor chose, base it on the
+ * current revision, and queue it again. If the event already has that
+ * category the write is simply dropped.
+ */
+export async function reapplyConflictedCorrection(
+  queryClient: QueryClient,
+  writeId: string,
+  loadFreshEvent: (eventId: string) => Promise<DeathEvent>,
+): Promise<ReapplyCorrectionResult> {
+  const write = findWriteById(writeId)
+  if (!write || write.status !== 'conflict' || write.type !== 'correct-death-event') {
+    return { ok: false, reason: 'not_found' }
+  }
+
+  let fresh: DeathEvent
+  try {
+    fresh = await loadFreshEvent(write.payload.eventId)
+  } catch (error) {
+    await updateWrite(write.id, {
+      lastError: `Couldn't load the latest version of this death. ${getUserFacingErrorMessage(error)}`,
+    })
+    return { ok: false, reason: 'fetch_failed' }
+  }
+
+  const outcome = await requeueConflictedCorrection(write.id, fresh)
+  if (outcome === 'not_found') return { ok: false, reason: 'not_found' }
+
+  await invalidateCorrectionQueries(queryClient, write.context)
+  if (outcome === 'requeued') await syncOutbox(queryClient)
+  return { ok: true, alreadyApplied: outcome === 'already_applied' }
 }

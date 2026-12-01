@@ -13,6 +13,9 @@ export type ApiErrorKind =
 /** Stable code for a revision-protected write based on outdated data (ADR 002). */
 export const STALE_REVISION_CODE = 'stale_revision'
 
+/** Stable code for a correction based on an outdated event revision (ADR 001). */
+export const STALE_EVENT_REVISION_CODE = 'stale_event_revision'
+
 export class ApiError extends Error {
   readonly kind: ApiErrorKind
   readonly status?: number
@@ -94,6 +97,23 @@ export function isStaleRevisionError(error: unknown): boolean {
   return isApiError(error) && error.kind === 'conflict' && error.code === STALE_REVISION_CODE
 }
 
+/**
+ * True only for a 409 carrying `stale_event_revision`: the death event was
+ * reclassified after the editor loaded it. Same rules as stale_revision: the
+ * outbox parks the write in `conflict` and never resends it blindly.
+ */
+export function isStaleEventRevisionError(error: unknown): boolean {
+  return isApiError(error) && error.kind === 'conflict' && error.code === STALE_EVENT_REVISION_CODE
+}
+
+/** Either revision conflict: the write was based on data the server has since changed. */
+export function isRevisionConflictError(error: unknown): boolean {
+  return isStaleRevisionError(error) || isStaleEventRevisionError(error)
+}
+
+export const STALE_EVENT_REVISION_MESSAGE =
+  'This death was reclassified on the server after you changed it. Re-apply your change on the latest version or discard it.'
+
 export function isNotFoundApiError(error: unknown): boolean {
   return getApiErrorKind(error) === 'not_found'
 }
@@ -115,9 +135,9 @@ export function getUserFacingErrorMessage(error: unknown): string {
     case 'validation':
       return 'The server returned unexpected data. Try refreshing the page.'
     case 'conflict':
-      return isStaleRevisionError(error)
-        ? STALE_REVISION_MESSAGE
-        : 'The server rejected this change because it conflicts with newer data.'
+      if (isStaleRevisionError(error)) return STALE_REVISION_MESSAGE
+      if (isStaleEventRevisionError(error)) return STALE_EVENT_REVISION_MESSAGE
+      return 'The server rejected this change because it conflicts with newer data.'
     case 'abort':
       return 'The request was cancelled.'
     case 'unknown':

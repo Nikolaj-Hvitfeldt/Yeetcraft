@@ -2,11 +2,12 @@ import type { QueryClient } from '@tanstack/react-query'
 import {
   getUserFacingErrorMessage,
   isRetryableError,
-  isStaleRevisionError,
+  isRevisionConflictError,
 } from '../../utils/api-error'
 import { applyStatRowRevisionsToCache } from '../player-stats-cache'
 import { getAccessToken } from '../../utils/token'
-import { writeHandlers } from './handlers'
+import { sendWrite } from './handlers'
+import { applyCorrectionToEventCaches, invalidateCorrectionQueries } from './reconcile-corrections'
 import { invalidateSetPlayerStatsQueries } from './reconcile-queries'
 import {
   findWriteByDedupeKey,
@@ -15,6 +16,7 @@ import {
   initWriteOutboxStore,
   removeWriteByDedupeKey,
   resetFailedWritesForManualRetry,
+  settleCorrectDeathEventWriteAfterSync,
   settleSetPlayerStatsWriteAfterSync,
   resetWriteForManualRetry,
   updateWrite,
@@ -149,8 +151,7 @@ async function processWrite(
   await updateWrite(write.id, { status: 'syncing' })
 
   try {
-    const handler = writeHandlers[write.type]
-    const savedRows = await handler(write)
+    const outcome = await sendWrite(write)
 
     if (generation !== syncGeneration) {
       await releaseStaleSyncingWrite(write, sentVersion)
@@ -163,17 +164,30 @@ async function processWrite(
     if (changedSinceSend(current, write, sentVersion)) {
       // Edited mid-flight: keep only what the server has not applied yet,
       // never resend the rows it just accepted, and never lift a conflict.
-      if (current.type === 'set-player-stats' && write.type === 'set-player-stats') {
-        await settleSetPlayerStatsWriteAfterSync(current.id, write.payload, savedRows)
-        applyStatRowRevisionsToCache(queryClient, write.payload, savedRows)
+      if (
+        current.type === 'set-player-stats' &&
+        write.type === 'set-player-stats' &&
+        outcome.type === 'set-player-stats'
+      ) {
+        await settleSetPlayerStatsWriteAfterSync(current.id, write.payload, outcome.rows)
+        applyStatRowRevisionsToCache(queryClient, write.payload, outcome.rows)
+      }
+      if (current.type === 'correct-death-event' && outcome.type === 'correct-death-event') {
+        await settleCorrectDeathEventWriteAfterSync(current.id, outcome.response.correction)
+        applyCorrectionToEventCaches(queryClient, outcome.response.correction)
+        await invalidateCorrectionQueries(queryClient, current.context)
       }
       return
     }
 
     await removeWriteByDedupeKey(write.dedupeKey)
-    if (write.type === 'set-player-stats') {
-      applyStatRowRevisionsToCache(queryClient, write.payload, savedRows)
+    if (write.type === 'set-player-stats' && outcome.type === 'set-player-stats') {
+      applyStatRowRevisionsToCache(queryClient, write.payload, outcome.rows)
       await invalidateSetPlayerStatsQueries(queryClient, write.payload)
+    }
+    if (write.type === 'correct-death-event' && outcome.type === 'correct-death-event') {
+      applyCorrectionToEventCaches(queryClient, outcome.response.correction)
+      await invalidateCorrectionQueries(queryClient, write.context)
     }
   } catch (error) {
     if (generation !== syncGeneration) {
@@ -188,7 +202,7 @@ async function processWrite(
     // Checked before the "changed during sync" branch: the server rejected the
     // whole batch as stale, and rows merged in mid-flight keep the same stale
     // baseline, so the write must not go back to pending for a blind resend.
-    if (current && isStaleRevisionError(error)) {
+    if (current && isRevisionConflictError(error)) {
       // Keep the payload for review; drop the optimistic overlay by
       // refetching so the user sees the newer server totals.
       await updateWrite(current.id, {
@@ -198,6 +212,8 @@ async function processWrite(
       })
       if (current.type === 'set-player-stats') {
         await invalidateSetPlayerStatsQueries(queryClient, current.payload)
+      } else {
+        await invalidateCorrectionQueries(queryClient, current.context)
       }
       return
     }

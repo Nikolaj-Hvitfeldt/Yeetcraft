@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CreateCorrectionRequestSchema,
+  DeathEventPageSchema,
   PlayerStatsResponseSchema,
   PlayersResponseSchema,
+  ReviewQueueSchema,
   SetStatsBatchRequestSchema,
   StatsBatchResponseSchema,
 } from './schemas'
@@ -203,5 +206,100 @@ describe('ADR 002 revision fields', () => {
     })
 
     expect(parsed.stats.map((row) => row.revision)).toEqual([5, undefined])
+  })
+})
+
+describe('Phase 5 review schemas', () => {
+  const event = {
+    serverEventId: '44444444-4444-4444-8444-444444444444',
+    category: 'yeet',
+    revision: 2,
+    deathInstant: '2025-03-01T20:10:00.000000000Z',
+    diedAt: '2025-03-01T20:10:00Z',
+    ordinal: 0,
+    encounterId: 2093,
+    player: { id: 'p1', displayName: 'Seb' },
+    character: { id: 'c1', name: 'MostDope', classKey: 'warlock' },
+    season: { id: 's1', name: 'Season' },
+    dungeon: { id: 'd1', name: 'Alpha', shortName: null },
+    run: { id: 'r1', keystoneLevel: 12, startedAt: '2025-03-01T20:00:00Z', challengeMapId: 9001 },
+    primaryCause: {
+      sourceType: 'spell',
+      spellId: 1234,
+      creatureId: null,
+      environmentalType: null,
+      amount: 120000,
+      overkill: 5000,
+      confidence: 'medium',
+    },
+    lastCorrection: {
+      actor: 'website-editor',
+      fromCategory: 'death',
+      toCategory: 'yeet',
+      appliedAt: '2026-01-01T00:00:00Z',
+    },
+  }
+
+  it('parses a feed page and rejects unknown categories', () => {
+    const page = DeathEventPageSchema.parse({ events: [event], nextCursor: null })
+    expect(page.events[0].revision).toBe(2)
+    expect(() =>
+      DeathEventPageSchema.parse({
+        events: [{ ...event, category: 'possible_yeet' }],
+        nextCursor: null,
+      }),
+    ).toThrow()
+    expect(() =>
+      DeathEventPageSchema.parse({ events: [{ ...event, revision: 0 }], nextCursor: null }),
+    ).toThrow()
+  })
+
+  it('parses the review queue with assignable options', () => {
+    const queue = ReviewQueueSchema.parse({
+      items: [
+        {
+          id: 'i1',
+          reasonCode: 'unknown_character',
+          status: 'open',
+          characterGuid: 'Player-9999-0000FFFF',
+          deathInstant: '2025-03-01T20:10:00.000000000Z',
+          ordinal: 0,
+          encounterId: null,
+          run: { challengeMapId: 9001, keystoneLevel: 12, startedAt: '2025-03-01T20:00:00Z' },
+          seasonHint: null,
+          dungeon: { id: 'd1', name: 'Alpha', shortName: null },
+          character: null,
+          primaryCause: null,
+          firstSeenAt: '2026-01-01T00:00:00Z',
+          lastSeenAt: '2026-01-01T00:00:00Z',
+          resolvedEventId: null,
+        },
+      ],
+      openCounts: { unknown_character: 1, unmapped_challenge_map: 0, season_needs_review: 0 },
+      assignableCharacters: [
+        { id: 'c2', name: 'Alt', classKey: null, playerId: 'p1', playerDisplayName: 'Seb' },
+      ],
+      assignableDungeons: [],
+    })
+    expect(queue.items[0].reasonCode).toBe('unknown_character')
+  })
+
+  it('validates correction requests before sending', () => {
+    expect(() =>
+      CreateCorrectionRequestSchema.parse({
+        idempotencyKey: 'not-a-uuid',
+        actor: 'website-editor',
+        expectedEventRevision: 1,
+        toCategory: 'yeet',
+      }),
+    ).toThrow()
+    expect(
+      CreateCorrectionRequestSchema.parse({
+        idempotencyKey: '00000000-0000-4000-8000-000000000001',
+        actor: 'website-editor',
+        expectedEventRevision: 1,
+        toCategory: 'ignored',
+      }).toCategory,
+    ).toBe('ignored')
   })
 })

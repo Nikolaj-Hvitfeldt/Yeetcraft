@@ -8,9 +8,13 @@ import { HomePage } from './components/home'
 import { RootRedirect } from './components/routing/RootRedirect'
 import { ScrollToTop } from './components/routing/ScrollToTop'
 import { AppUpdatePrompt } from './components/AppUpdatePrompt'
+import { REVIEW_PATH } from './utils/routes'
 
 const PlayerProfile = lazy(() =>
   import('./components/profile').then((module) => ({ default: module.PlayerProfile })),
+)
+const ReviewPage = lazy(() =>
+  import('./components/review').then((module) => ({ default: module.ReviewPage })),
 )
 const DungeonDetail = lazy(() =>
   import('./components/dungeon').then((module) => ({ default: module.DungeonDetail })),
@@ -32,6 +36,14 @@ export function App() {
         <Routes>
           <Route element={<AppLayout />}>
             <Route path="/" element={<RootRedirect />} />
+            <Route
+              path={REVIEW_PATH}
+              element={
+                <Suspense fallback={<RouteFallback />}>
+                  <ReviewPage />
+                </Suspense>
+              }
+            />
             <Route
               path="/:seasonSlug/player/:playerSlug"
               element={

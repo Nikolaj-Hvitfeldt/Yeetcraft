@@ -283,7 +283,7 @@ describe('outbox sync', () => {
 
     const remainingWrite = getOutboxWrites()[0]
     expect(remainingWrite?.status).toBe('pending')
-    expect(remainingWrite?.payload.stats).toEqual(
+    expect(remainingWrite?.type === 'set-player-stats' && remainingWrite.payload.stats).toEqual(
       expect.arrayContaining([
         { dungeonId: 'd1', deaths: 1, yeets: 2 },
         { dungeonId: 'd2', deaths: 3, yeets: 4 },
@@ -323,9 +323,13 @@ describe('outbox sync', () => {
     await vi.runAllTimersAsync()
     await syncPromise
 
-    const writes = getOutboxWrites()
+    const writes = getOutboxWrites().filter((write) => write.type === 'set-player-stats')
     expect(fetchSetStatsBatch).toHaveBeenCalledTimes(1)
-    expect(writes.find((write) => write.payload.playerId === 'p1')).toBeUndefined()
-    expect(writes.find((write) => write.payload.playerId === 'p2')?.status).toBe('failed')
+    const forPlayer = (playerId: string) =>
+      writes.find(
+        (write) => write.type === 'set-player-stats' && write.payload.playerId === playerId,
+      )
+    expect(forPlayer('p1')).toBeUndefined()
+    expect(forPlayer('p2')?.status).toBe('failed')
   })
 })
