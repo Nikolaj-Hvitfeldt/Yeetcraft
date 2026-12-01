@@ -1,4 +1,4 @@
-import { E2E_API_BASE_URL } from './constants'
+import { E2E_API_BASE_URL, E2E_COMPANION_API_KEY } from './constants'
 
 export type E2EEnvironment = {
   testMode: string
@@ -62,6 +62,7 @@ export function buildWebServerEnvironment(environment: E2EEnvironment): Record<s
     TEST_DATABASE_URL: environment.testDatabaseURL,
     DATABASE_URL: environment.testDatabaseURL,
     API_KEY: environment.writeToken,
+    COMPANION_API_KEY: E2E_COMPANION_API_KEY,
     SERVER_HOST: '127.0.0.1',
     SERVER_PORT: String(18080),
     VITE_API_BASE_URL: E2E_API_BASE_URL,

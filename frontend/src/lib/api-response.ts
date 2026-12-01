@@ -23,8 +23,10 @@ export function toHttpApiError(status: number, message: string, code?: string): 
     return new ApiError('server', message, { status })
   }
 
-  if (status === 400) {
-    return new ApiError('validation', message, { status })
+  // 400 and 422: the request itself is wrong (422 carries a stable semantic
+  // code, e.g. transition_not_allowed). Resending the same body cannot help.
+  if (status === 400 || status === 422) {
+    return new ApiError('validation', message, { status, code })
   }
 
   return new ApiError('unknown', message, { status })

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { SetStatsBatchRequestSchema } from '../../api/schemas'
+import type { EventCategory } from '../../api/schemas'
 
 export type SetPlayerStatsBatchRequest = z.infer<typeof SetStatsBatchRequestSchema>
 
@@ -15,7 +16,7 @@ export type WriteStatus = 'pending' | 'syncing' | 'failed' | 'conflict'
 /** Statuses whose payload is overlaid on cached reads as optimistic data. */
 export const OPTIMISTIC_WRITE_STATUSES: readonly WriteStatus[] = ['pending', 'syncing']
 
-export type WriteType = 'set-player-stats'
+export type WriteType = 'set-player-stats' | 'correct-death-event'
 
 type PendingWriteBase = {
   id: string
@@ -42,7 +43,46 @@ export type SetPlayerStatsWrite = PendingWriteBase & {
   payload: SetPlayerStatsBatchRequest
 }
 
-export type PendingWrite = SetPlayerStatsWrite
+/**
+ * Website reclassification of one ingested death (ADR 001), sent to
+ * POST /api/death-events/{eventId}/corrections. One write per event.
+ */
+export type CorrectDeathEventPayload = {
+  eventId: string
+  /**
+   * Regenerated whenever `toCategory` or `expectedEventRevision` changes, so a
+   * retry of the same body is idempotent and a changed body never reuses a key.
+   */
+  idempotencyKey: string
+  actor: string
+  expectedEventRevision: number
+  toCategory: EventCategory
+}
+
+export type CorrectDeathEventContext = {
+  /** Server category at `expectedEventRevision`. Choosing it again cancels the queued change. */
+  baseCategory: EventCategory
+  playerId: string
+  seasonId: string
+  dungeonId: string
+  /** Display only, e.g. "Seb · Ara-Kara". */
+  label: string
+}
+
+export type CorrectDeathEventWrite = PendingWriteBase & {
+  type: 'correct-death-event'
+  payload: CorrectDeathEventPayload
+  context: CorrectDeathEventContext
+}
+
+export type PendingWrite = SetPlayerStatsWrite | CorrectDeathEventWrite
+
+/** Audit actor for website corrections. The fixed-group MVP has one shared API_KEY principal. */
+export const CORRECTION_ACTOR = 'website-editor'
+
+export function buildCorrectDeathEventDedupeKey(eventId: string): string {
+  return `correct-death-event:${eventId}`
+}
 
 export type OutboxSnapshot = {
   version: 1

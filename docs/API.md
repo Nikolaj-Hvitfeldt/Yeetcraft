@@ -23,9 +23,15 @@ Yeetcraft exposes a small JSON HTTP API from the Go server (`backend/cmd/server`
 | `GET` | `/api/seasons/{seasonId}/dungeons/{dungeonId}/leaderboard` | No | Dungeon leaderboard |
 | `PATCH` | `/api/stats/batch` | Yes* | Batch update player dungeon stats (optional `expectedRevision`) |
 | `POST` | `/api/death-events/{eventId}/corrections` | Yes* | Website reclassification of one ingested death event |
+| `GET` | `/api/death-events` | Yes* | Editor feed of ingested deaths (filters, cursor) |
+| `GET` | `/api/death-events/{eventId}` | Yes* | One ingested death with its current revision |
+| `GET` | `/api/review-items` | Yes* | Held (quarantined) companion uploads |
+| `POST` | `/api/review-items/reprocess` | Yes* | Re-check held uploads against current mappings |
+| `POST` | `/api/review-items/{itemId}/assign-character` | Yes* | Link the held GUID to an existing character, then re-check |
+| `POST` | `/api/review-items/{itemId}/assign-dungeon` | Yes* | Link the held challenge map to an existing dungeon, then re-check |
 | `POST` | `/api/companion/v1/deaths/batch` | Companion key | Companion death-event ingest (contract v1) |
 
-Empty `seasonId` on optional query params resolves to the current season (`is_current = true`).
+Empty `seasonId` on optional query params resolves to the current season (`is_current = true`). The review routes are the exception: there an empty `seasonId` means all seasons.
 
 ### Player roster
 
@@ -176,7 +182,134 @@ Errors keep the `{ "error", "message" }` shape with stable codes:
 | 409 | `negative_aggregate` | The change would make a displayed total negative (for example after a manual PATCH lowered the cell); adjust totals first |
 | 422 | `transition_not_allowed` | `toCategory` equals the current category |
 
-There is no website read route for events or the review queue yet (Phase 4).
+The website reads events and the review queue through the editor routes below
+(Phase 5).
+
+## Website review (Phase 5)
+
+Editor-only routes behind the same `API_KEY` as browser writes, **reads
+included**. Decision: the review queue carries raw character GUIDs, and the
+event feed carries `ignored` events and correction audit, which are editor
+data rather than public leaderboard data. A public event feed can be added
+later as a separate, GUID-free decision. Missing `API_KEY` → 503 like every
+write; no `?token=` on API routes. Errors use `{ "error", "message" }`.
+
+### Event feed
+
+`GET /api/death-events?seasonId=&playerId=&dungeonId=&category=&limit=&before=`
+
+- All filters are optional (UUIDs; `category` is `death`, `yeet`, or
+  `ignored`). Newest first by `diedAt`, then id. `limit` 1–200 (default 50).
+- `before` is the opaque `nextCursor` of the previous page (keyset paging);
+  `nextCursor` is `null` on the last page.
+- Each event has the `revision` a correction must send as
+  `expectedEventRevision`, the run, encounter id (`null` = trash), the
+  rank-1 cause (ids only), and the latest correction. **Never a GUID.**
+
+```json
+{
+  "events": [
+    {
+      "serverEventId": "<uuid>",
+      "category": "death",
+      "revision": 1,
+      "deathInstant": "2025-03-01T20:10:00.000000000Z",
+      "diedAt": "2025-03-01T20:10:00Z",
+      "ordinal": 0,
+      "encounterId": 2093,
+      "player": { "id": "<uuid>", "displayName": "Seb" },
+      "character": { "id": "<uuid>", "name": "MostDope", "classKey": "warlock" },
+      "season": { "id": "<uuid>", "name": "..." },
+      "dungeon": { "id": "<uuid>", "name": "...", "shortName": null },
+      "run": { "id": "<uuid>", "keystoneLevel": 12, "startedAt": "2025-03-01T20:00:00Z", "challengeMapId": 9001 },
+      "primaryCause": { "sourceType": "spell", "spellId": 1234, "creatureId": null, "environmentalType": null, "amount": 120000, "overkill": 5000, "confidence": "medium" },
+      "lastCorrection": null
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+`GET /api/death-events/{eventId}` returns `{ "event": { ... } }` (same shape)
+or 404. The website uses it to re-apply a correction after
+`stale_event_revision`.
+
+### Review queue
+
+`GET /api/review-items?status=open|resolved|all&limit=` (default `open`,
+limit 1–500, default 100; the website asks for 500), most recently uploaded first:
+
+```json
+{
+  "items": [
+    {
+      "id": "<uuid>",
+      "reasonCode": "unknown_character",
+      "status": "open",
+      "characterGuid": "Player-...",
+      "deathInstant": "...", "ordinal": 0, "encounterId": null,
+      "run": { "challengeMapId": 9001, "keystoneLevel": 12, "startedAt": "..." },
+      "seasonHint": null,
+      "dungeon": { "id": "<uuid>", "name": "...", "shortName": null },
+      "character": null,
+      "primaryCause": null,
+      "firstSeenAt": "...", "lastSeenAt": "...",
+      "resolvedEventId": null
+    }
+  ],
+  "total": 1,
+  "openCounts": { "unknown_character": 1, "unmapped_challenge_map": 0, "season_needs_review": 0 },
+  "assignableCharacters": [{ "id": "<uuid>", "name": "...", "classKey": null, "playerId": "<uuid>", "playerDisplayName": "..." }],
+  "assignableDungeons": [{ "id": "<uuid>", "name": "...", "shortName": null }]
+}
+```
+
+`dungeon` / `character` are what the held map id / GUID resolve to **now**
+(`null` while still unknown). `firstSeenAt` / `lastSeenAt` are the receive times of
+the first and the latest companion batch that delivered the event, so a
+website re-check never looks like a new upload. `total` counts every item
+matching `status`; when it exceeds `items.length` the list is capped and the
+page says so. `assignableCharacters` are characters without a
+GUID; `assignableDungeons` are dungeons without a `challenge_map_id`.
+
+### Resolving held uploads
+
+The smallest safe path: the editor names an **existing** character or dungeon;
+the GUID or map id always comes from the held event, never from the request.
+Then the held events are re-evaluated with exactly the ingest rules (same
+planner, precedence, season resolution, and aggregate refresh).
+
+| Route | Body | Effect |
+| ----- | ---- | ------ |
+| `POST /api/review-items/{itemId}/assign-character` | `{ "characterId": "<uuid>" }` | Sets that character's `guid` to the item's GUID, then re-checks every open item with that GUID |
+| `POST /api/review-items/{itemId}/assign-dungeon` | `{ "dungeonId": "<uuid>" }` | Sets that dungeon's `challenge_map_id` to the item's map id, then re-checks every open item from that map |
+| `POST /api/review-items/reprocess` | `{ "reviewItemIds": ["<uuid>"] }` (empty or omitted = every open item) | Re-checks only; use after fixing season bounds or season pools in the database |
+
+All three return `{ "results": [{ "reviewItemId", "outcome", "code", "serverEventId"? }] }`
+with `outcome` `accepted`, `duplicate` (already canonical; the item is closed
+against it), `needs_review` (still held, `code` = current reason), or
+`rejected` (stored payload no longer passes semantic checks; still held).
+
+- Never creates players, characters, or dungeons, and never picks between
+  players.
+- Refuses to overwrite: 409 `character_guid_conflict` (character already has a
+  different GUID), `guid_already_assigned` (GUID is on another character; use
+  reprocess), `dungeon_map_conflict`, `map_id_already_assigned`. 404 for an
+  unknown item, character, or dungeon. Assigning what is already assigned is
+  idempotent (re-checks whatever is still open).
+- **A held item never silently disappears.** It leaves `open` only by becoming
+  a canonical event (`status = resolved`, `resolvedEventId` set); resolved
+  items stay listed under `status=resolved`.
+- One transaction; advisory locks per `clientEventId` in ingest order, so a
+  concurrent companion upload of the same death yields exactly one event.
+- The accepted event keeps the batch that last delivered it as
+  `first_batch_id`. Stored batch results are not rewritten: replaying that
+  batch byte for byte still returns its original `needs_review`.
+- Season bounds and season pools have no website route (owner ops via SQL;
+  `starts_at`/`ends_at` must stay non-overlapping). Re-check afterwards. The
+  companion's re-upload (`requeue`) also works: a new batch re-evaluates held
+  events.
+- Logs record outcome counts only (no GUIDs or payloads).
 
 ## Companion ingest
 

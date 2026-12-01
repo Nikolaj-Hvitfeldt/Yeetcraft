@@ -1,6 +1,9 @@
 import type { DungeonSummary, LeaderboardEntry, PlayerSummary, SeasonSummary } from '../api/types'
 import { dungeonSlug, findSeasonBySlug, playerSlug, seasonSlug, toSlug } from './slug'
 
+/** Editor-only Review page (Phase 5): recent deaths and held companion uploads. */
+export const REVIEW_PATH = '/review'
+
 export function buildSeasonHomePath(season: Pick<SeasonSummary, 'name'>): string {
   return `/${seasonSlug(season)}`
 }

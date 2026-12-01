@@ -10,6 +10,12 @@ export const PERSISTED_QUERY_ROOTS = [
   'dungeon-leaderboard',
 ] as const
 
+/**
+ * Editor-only review queries (Phase 5). Never persisted: the review queue
+ * carries raw character GUIDs and must not land in IndexedDB.
+ */
+export const EDITOR_ONLY_QUERY_ROOTS = ['death-events', 'death-event', 'review-items'] as const
+
 export type PersistedQueryRoot = (typeof PERSISTED_QUERY_ROOTS)[number]
 
 const persistedQueryRootSet = new Set<string>(PERSISTED_QUERY_ROOTS)
@@ -33,4 +39,25 @@ export const queryKeys = {
   playerStatsBySlugRoot: () => ['player-stats-by-slug'] as const,
   dungeonLeaderboard: (seasonId: string | undefined, dungeonId: string | undefined) =>
     ['dungeon-leaderboard', seasonId, dungeonId] as const,
+  dungeonLeaderboardRoot: () => ['dungeon-leaderboard'] as const,
+  seasonLeadersRoot: () => ['season-leaders'] as const,
+  seasonDungeonsRoot: () => ['season-dungeons'] as const,
+  deathEvents: (filters: {
+    seasonId?: string
+    playerId?: string
+    dungeonId?: string
+    category?: string
+  }) =>
+    [
+      'death-events',
+      filters.seasonId ?? 'all',
+      filters.playerId ?? 'all',
+      filters.dungeonId ?? 'all',
+      filters.category ?? 'all',
+    ] as const,
+  deathEventsRoot: () => ['death-events'] as const,
+  deathEvent: (eventId: string) => ['death-event', eventId] as const,
+  deathEventRoot: () => ['death-event'] as const,
+  reviewItems: (status: string) => ['review-items', status] as const,
+  reviewItemsRoot: () => ['review-items'] as const,
 }

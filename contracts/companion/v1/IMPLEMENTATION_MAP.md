@@ -1,8 +1,8 @@
 # Companion v1 — Phase 3 implementation file map
 
-> **Status: Phase 3 backend implemented** (branch `feat/phase-3/companion-ingest`).
-> Companion writes stay disabled in production until the frontend sends
-> `expectedRevision` (ADR 002 rollout). Per-path status is in the tables below.
+> **Status: Phase 3 backend implemented; Phase 5 website review implemented** ([Phase 5](#phase-5-website-review)).
+> Companion writes stay disabled in production until migration 005 is applied
+> to the hosted database (owner rollout step). Per-path status is in the tables below.
 
 | Field | Value |
 | ----- | ----- |
@@ -222,13 +222,47 @@ Choices the frozen contract and ADRs left open, made while the owner was unavail
 | Corrections route | `POST /api/death-events/{eventId}/corrections` behind `API_KEY`; `actor` is client-supplied (1–128 chars). A correction that would make a displayed total negative (for example after a manual PATCH lowered the cell) is rejected with 409 `negative_aggregate`. |
 | Supabase exposure | RLS enabled on new tables and on `characters` (GUIDs); the view is `security_invoker`. |
 
-### Left for Phase 4
+### Left after Phase 3 (status)
 
-- Frontend `expectedRevision` + outbox `stale_revision` handling (in progress separately), then making `expectedRevision` required.
-- Enabling companion writes in production (`COMPANION_API_KEY`) after the frontend change is live, and running migration 005 on the hosted database. Back up first: 005 drops `player_dungeon_stats.deaths/yeets` after its parity check, and a backend without this PR cannot read the new schema, so deploy the backend and migration together.
-- Website read routes and UI for death events, the review queue (`companion_review_items`), and corrections; operator flow to map GUIDs and season bounds.
-- Hosted data setup: real `seasons.starts_at/ends_at`, `dungeons.challenge_map_id`, and `characters.guid` (never committed).
+- Frontend `expectedRevision` + outbox `stale_revision` handling: **done (Phase 4)**. Making `expectedRevision` required: open.
+- Enabling companion writes in production (`COMPANION_API_KEY`) and running migration 005 on the hosted database: **open (owner rollout step)**. Back up first: 005 drops `player_dungeon_stats.deaths/yeets` after its parity check, and a backend without Phase 3 cannot read the new schema, so deploy the backend and migration together. Phase 5 adds no migration.
+- Website read routes and UI for death events, the review queue (`companion_review_items`), and corrections; operator flow to map GUIDs: **done (Phase 5, below)**. Season bounds stay an owner SQL step followed by a re-check.
+- Hosted data setup: real `seasons.starts_at/ends_at`, `dungeons.challenge_map_id`, and `characters.guid` (never committed): open. GUIDs and map ids can now be attached from held uploads on the Review page.
 - Optional: persistent/shared rate limiting if the API runs on more than one instance; Nemesis Boss statistics.
+
+---
+
+## Phase 5 website review
+
+**Status: implemented (Phase 5).** Behavior: [`docs/API.md`](../../../docs/API.md#website-review-phase-5), [`docs/OFFLINE.md`](../../../docs/OFFLINE.md), [`docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md#website-review-phase-5). No schema change and no wire change.
+
+| Path | Status | Role |
+| ---- | ------ | ---- |
+| `backend/internal/repository/review.go` | implemented (Phase 5) | Event feed (filters, keyset cursor, rank-1 cause, last correction, revision; no GUID), single event, review queue with resolved dungeon/character, open counts, assignable characters/dungeons |
+| `backend/internal/repository/review_resolve.go` | implemented (Phase 5) | Assign GUID to an existing character / map id to an existing dungeon, re-check held items through the ingest planner |
+| `backend/internal/handler/review.go` | implemented (Phase 5) | Validation, error mapping, `RegisterReviewRoutes` |
+| `backend/cmd/server/main.go` | extended (Phase 5) | Mounts the review routes behind `API_KEY` |
+| `backend/internal/repository/review_integration_test.go`, `backend/internal/handler/review_test.go`, `backend/internal/middleware/review_auth_test.go` | implemented (Phase 5) | Integration, handler, and auth tests |
+| `frontend/src/components/review/`, `frontend/src/hooks/useReview.ts`, `frontend/src/utils/review-format.ts` | implemented (Phase 5) | Editor-only `/review` page |
+| `frontend/src/lib/write-outbox/` (`types.ts`, `store.ts`, `sync.ts`, `resolve-conflict.ts`, `handlers/`, `reconcile-corrections.ts`) | extended (Phase 5) | `correct-death-event` outbox write, `stale_event_revision` conflicts |
+| `frontend/src/api/schemas.ts`, `frontend/src/api/api.ts` | extended (Phase 5) | Review schemas and editor fetches |
+| `frontend/e2e/tests/write/review.spec.ts`, `frontend/e2e/helpers/companion.ts` | implemented (Phase 5) | Playwright: uploads synthetic deaths, reclassifies, held item stays |
+
+Decisions made while the owner was unavailable (revisit as separate changes):
+
+| Topic | Decision |
+| ----- | -------- |
+| Read auth | Every review route, reads included, is behind `API_KEY`. The queue carries raw GUIDs; the feed carries ignored events and correction audit. No public event feed yet. |
+| GUID exposure | GUIDs appear only in `GET /api/review-items` (editor evidence for linking). The event feed never includes them. Review queries are never persisted in the browser. |
+| Resolution path | Server-side re-check through the existing ingest planner instead of relying on the companion to resend. The companion's re-upload still works. |
+| What an editor can change | Attach a held GUID to an **existing** character without a GUID, or a held map id to an **existing** dungeon without one. Never overwrite a different value, never create rows, never choose between players. |
+| Season bounds | No website route (overlapping bounds and pool membership are owner decisions). Fix in SQL, then re-check. |
+| Accepted event batch | `first_batch_id` = the batch that last delivered the held event. Stored batch results stay unchanged, so replay stays byte-stable. |
+| Lock order | All per-event advisory locks are taken up front in sorted order, like ingest, so a concurrent upload cannot deadlock a re-check. |
+| Correction actor | `website-editor` (single shared `API_KEY` principal). |
+| Offline | Reclassification is an outbox write (`correct-death-event`), new idempotency key per body; `stale_event_revision` → `conflict` (re-apply on fresh revision or discard). Mapping fixes are online-only. |
+| 422 | Browser treats 422 as non-retryable (`validation`). |
+| Season filter | Empty `seasonId` on review routes means all seasons, unlike public reads. |
 
 ---
 

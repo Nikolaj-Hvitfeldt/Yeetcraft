@@ -102,6 +102,7 @@ PostgreSQL integration tests for the repository package. They **fail fast** when
 | `ingest_integration_test.go` | Atomic batch, replay, duplicates, `batch_conflict`, `event_id_conflict` (stored and quarantined), unknown GUID quarantine then resolution, unmapped map ID, season `needs_review` (gap, stale hint, out-of-pool dungeon), mixed ordering, database-failure rollback, concurrent installations |
 | `migration_integration_test.go` | Applies the frozen `db/testdata/pre_005_schema.sql` plus the real migration 005 in a rolled-back scratch schema: totals preserved, columns dropped, and the parity guard aborting (columns kept) on a corrupted baseline |
 | `corrections_integration_test.go` | Transition math incl. death→yeet preserving totals, idempotent replay, idempotency conflict, stale event revision, no-op, negative-total rollback, duplicate ingest not resetting a correction |
+| `review_integration_test.go` | Event feed filters, keyset paging, no GUIDs; death→yeet→death and ignored totals using feed revisions; stale revision rejected without changes; assign character / dungeon accepting every held death, refusals (different GUID, GUID on another character, map conflict), ingest precedence, re-check never dropping a held item, season fix then re-check, original batch replay unchanged |
 | `season_bounds_integration_test.go`, `players_integration_test.go` | Season bounds constraints, roster |
 
 ### testdb applies `schema.sql` only
@@ -124,7 +125,7 @@ Requires `YEETCRAFT_TEST_MODE=1`, `TEST_DATABASE_URL` pointing at a `_test` data
 
 ## 5. Playwright E2E
 
-Chromium-only smoke tests. Playwright starts its own Go API on port **18080** and Vite preview on **14173** (not dev ports 8080/4173). Service workers are blocked. The E2E frontend build targets `http://127.0.0.1:18080` directly.
+Chromium-only smoke tests. The E2E API also gets a synthetic, non-secret `COMPANION_API_KEY` (`e2e/helpers/constants.ts`) so review specs can upload deaths. Playwright starts its own Go API on port **18080** and Vite preview on **14173** (not dev ports 8080/4173). Service workers are blocked. The E2E frontend build targets `http://127.0.0.1:18080` directly.
 
 ```powershell
 # From repository root (Docker testdb already prepared)
@@ -140,7 +141,7 @@ npm run test:e2e:ui
 | ------- | ------- |
 | `setup` | Validates env, resets/verifies test DB via `cmd/testdb` |
 | `chromium-read` | Public-read smoke (no writes) |
-| `chromium-write` | Write-access tests; serial (`workers: 1`) with per-test `reset`/`verify` |
+| `chromium-write` | Write-access tests and the Review page (`tests/write/review.spec.ts`: uploads synthetic deaths through the real companion route, reclassifies death→yeet→death→ignored while checking totals, a held upload stays after re-check); serial (`workers: 1`) with per-test `reset`/`verify` |
 
 ```powershell
 npm run test:e2e -- --project=chromium-read

@@ -89,6 +89,7 @@ Along the way it became a deliberate full-stack project: a small hardened Go API
 
 - Player profiles with local avatar registry and flavor titles
 - Nemesis dungeon, dungeon leaderboards, reputation / mistake mix
+- Editor-only Review page: reclassify companion-uploaded deaths (death / yeet / ignored) and fix held uploads
 - Rule-driven achievement banners
 
 ### Offline & Performance
@@ -99,7 +100,7 @@ Along the way it became a deliberate full-stack project: a small hardened Go API
 
 ### Architecture & Security
 
-- Public `GET` / token-gated `PATCH`
+- Public `GET` / token-gated writes and editor-only review reads
 - Backend-only Postgres access (RLS; React never talks to Supabase)
 - Zod-validated API client
 
@@ -229,6 +230,7 @@ Yeetcraft/
 - [x] Vitest / Go / Playwright test pyramid
 - [x] Lighthouse asset & LCP pass
 - [x] Player avatars
+- [x] Companion death ingest, website corrections, and Review page
 
 **Later**
 

@@ -1,6 +1,9 @@
 # ADR 002 — Revision-protected adjustment ledger and derived aggregates
 
-> **Status: Draft — reviewed, not implemented**
+> **Status: Accepted — implemented.** Backend ledger, derived totals, and
+> optional `expectedRevision` in Phase 3; frontend `expectedRevision` and the
+> outbox `stale_revision` conflict flow in Phase 4. Making `expectedRevision`
+> required is still open. The text below is kept as reviewed.
 
 | Field | Value |
 | ----- | ----- |

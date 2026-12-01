@@ -197,3 +197,155 @@ export type SeasonTopPlayer = z.infer<typeof SeasonTopPlayerSchema>
 export type DungeonMistakeLeader = z.infer<typeof DungeonMistakeLeaderSchema>
 export type SeasonLeadersResponse = z.infer<typeof SeasonLeadersResponseSchema>
 export type StatRow = z.infer<typeof StatRowSchema>
+
+// Website review (Phase 5). Editor-only routes behind API_KEY.
+
+export const EventCategorySchema = z.enum(['death', 'yeet', 'ignored'])
+
+export const ReviewReasonCodeSchema = z.enum([
+  'unknown_character',
+  'unmapped_challenge_map',
+  'season_needs_review',
+])
+
+export const EventCauseSchema = z.object({
+  sourceType: z.string(),
+  spellId: z.number().int().nullable(),
+  creatureId: z.number().int().nullable(),
+  environmentalType: z.string().nullable(),
+  amount: z.number(),
+  overkill: z.number(),
+  confidence: z.string(),
+})
+
+export const DeathEventSchema = z.object({
+  serverEventId: z.string(),
+  category: EventCategorySchema,
+  revision: z.number().int().min(1),
+  deathInstant: z.string(),
+  diedAt: z.string(),
+  ordinal: z.number().int(),
+  encounterId: z.number().int().nullable(),
+  player: z.object({ id: z.string(), displayName: z.string() }),
+  character: z.object({ id: z.string(), name: z.string(), classKey: z.string().nullable() }),
+  season: z.object({ id: z.string(), name: z.string() }),
+  dungeon: z.object({ id: z.string(), name: z.string(), shortName: z.string().nullable() }),
+  run: z.object({
+    id: z.string(),
+    keystoneLevel: z.number().int(),
+    startedAt: z.string(),
+    challengeMapId: z.number().int(),
+  }),
+  primaryCause: EventCauseSchema.nullable(),
+  lastCorrection: z
+    .object({
+      actor: z.string(),
+      fromCategory: EventCategorySchema,
+      toCategory: EventCategorySchema,
+      appliedAt: z.string(),
+    })
+    .nullable(),
+})
+
+export const DeathEventPageSchema = z.object({
+  events: z.array(DeathEventSchema),
+  nextCursor: z.string().nullable(),
+})
+
+export const DeathEventResponseSchema = z.object({
+  event: DeathEventSchema,
+})
+
+export const ReviewItemSchema = z.object({
+  id: z.string(),
+  reasonCode: ReviewReasonCodeSchema,
+  status: z.enum(['open', 'resolved']),
+  characterGuid: z.string(),
+  deathInstant: z.string(),
+  ordinal: z.number().int(),
+  encounterId: z.number().int().nullable(),
+  run: z.object({
+    challengeMapId: z.number().int(),
+    keystoneLevel: z.number().int(),
+    startedAt: z.string(),
+  }),
+  seasonHint: z.object({ id: z.string(), name: z.string() }).nullable(),
+  dungeon: z
+    .object({ id: z.string(), name: z.string(), shortName: z.string().nullable() })
+    .nullable(),
+  character: z
+    .object({
+      id: z.string(),
+      name: z.string(),
+      playerId: z.string(),
+      playerDisplayName: z.string(),
+    })
+    .nullable(),
+  primaryCause: EventCauseSchema.nullable(),
+  firstSeenAt: z.string(),
+  lastSeenAt: z.string(),
+  resolvedEventId: z.string().nullable(),
+})
+
+export const ReviewQueueSchema = z.object({
+  items: z.array(ReviewItemSchema),
+  /** Items matching the status filter; more than items.length when the list is capped. */
+  total: z.number().int().min(0),
+  openCounts: z.record(z.string(), z.number().int().min(0)),
+  assignableCharacters: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      classKey: z.string().nullable(),
+      playerId: z.string(),
+      playerDisplayName: z.string(),
+    }),
+  ),
+  assignableDungeons: z.array(
+    z.object({ id: z.string(), name: z.string(), shortName: z.string().nullable() }),
+  ),
+})
+
+export const ReprocessResponseSchema = z.object({
+  results: z.array(
+    z.object({
+      reviewItemId: z.string(),
+      outcome: z.enum(['accepted', 'duplicate', 'needs_review', 'rejected']),
+      code: z.string(),
+      serverEventId: z.string().optional(),
+    }),
+  ),
+})
+
+export const CreateCorrectionRequestSchema = z.object({
+  idempotencyKey: z.string().uuid(),
+  actor: z.string().min(1).max(128),
+  expectedEventRevision: z.number().int().min(1),
+  toCategory: EventCategorySchema,
+})
+
+export const CorrectionResponseSchema = z.object({
+  correction: z.object({
+    serverEventId: z.string(),
+    idempotencyKey: z.string(),
+    actor: z.string(),
+    fromCategory: EventCategorySchema,
+    toCategory: EventCategorySchema,
+    eventRevisionBefore: z.number().int(),
+    eventRevisionAfter: z.number().int(),
+    appliedAt: z.string(),
+  }),
+  aggregate: StatRowSchema,
+  replayed: z.boolean(),
+})
+
+export type EventCategory = z.infer<typeof EventCategorySchema>
+export type ReviewReasonCode = z.infer<typeof ReviewReasonCodeSchema>
+export type EventCause = z.infer<typeof EventCauseSchema>
+export type DeathEvent = z.infer<typeof DeathEventSchema>
+export type DeathEventPage = z.infer<typeof DeathEventPageSchema>
+export type ReviewItem = z.infer<typeof ReviewItemSchema>
+export type ReviewQueue = z.infer<typeof ReviewQueueSchema>
+export type ReprocessResponse = z.infer<typeof ReprocessResponseSchema>
+export type CreateCorrectionRequest = z.infer<typeof CreateCorrectionRequestSchema>
+export type CorrectionResponse = z.infer<typeof CorrectionResponseSchema>

@@ -1,11 +1,10 @@
 # Architecture decision records
 
-> **Status: Draft — reviewed, not implemented**
->
-> **Update (Phase 3):** the backend now implements ADR 001 and ADR 002. The ADR
-> texts below are kept as reviewed; implementation choices they left open are
-> recorded in [Phase 3 decisions](../../contracts/companion/v1/IMPLEMENTATION_MAP.md#phase-3-decisions-implementation-not-wire-changes).
-> Frontend `expectedRevision` support is still pending.
+> **Status: both ADRs accepted and implemented** (backend in Phase 3, frontend
+> `expectedRevision` in Phase 4, website review and corrections UI in Phase 5).
+> The ADR texts are kept as reviewed; implementation choices they left open are
+> recorded in [Phase 3 decisions](../../contracts/companion/v1/IMPLEMENTATION_MAP.md#phase-3-decisions-implementation-not-wire-changes)
+> and [Phase 5 decisions](../../contracts/companion/v1/IMPLEMENTATION_MAP.md#phase-5-website-review).
 
 Yeetcraft ADRs record **planned** server behavior that is specified during
 Phase 1 contract work but **not implemented** in handlers, migrations, or the

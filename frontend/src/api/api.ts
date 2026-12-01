@@ -1,14 +1,21 @@
 import { z } from 'zod'
 import {
+  CorrectionResponseSchema,
+  CreateCorrectionRequestSchema,
   CurrentSeasonDungeonsResponseSchema,
+  DeathEventPageSchema,
+  DeathEventResponseSchema,
   DungeonLeaderboardResponseSchema,
   PlayerStatsResponseSchema,
   PlayersResponseSchema,
+  ReprocessResponseSchema,
+  ReviewQueueSchema,
   SeasonLeadersResponseSchema,
   SeasonsResponseSchema,
   SetStatsBatchRequestSchema,
   StatsBatchResponseSchema,
 } from './schemas'
+import type { CreateCorrectionRequest, EventCategory } from './schemas'
 import { getAccessToken } from '../utils/token'
 import { fetchWithTimeout } from '../lib/fetch-with-timeout'
 import { parseApiResponse, throwForFailedResponse } from '../lib/api-response'
@@ -47,11 +54,30 @@ async function fetchApi<T>(endpoint: string, schema: z.ZodType<T>): Promise<T> {
 }
 
 /**
+ * Editor-only read (Phase 5 review routes). Sends X-API-Key; the server
+ * answers 401 without it. Responses carry editor data (GUIDs, correction
+ * audit), so their query keys are never persisted (see query-keys.ts).
+ */
+async function fetchEditorApi<T>(endpoint: string, schema: z.ZodType<T>): Promise<T> {
+  const token = getAccessToken()
+  const response = await fetchWithTimeout(`${API_BASE_URL}${endpoint}`, {
+    headers: buildWriteHeaders(),
+  })
+
+  if (!response.ok) {
+    await throwForFailedResponse(response, token)
+  }
+
+  const json: unknown = await response.json()
+  return parseApiResponse(json, schema, endpoint)
+}
+
+/**
  * Protected write fetch wrapper. Sends X-API-Key when a write token is stored.
  */
 async function fetchApiWithBody<T>(
   endpoint: string,
-  method: 'PATCH',
+  method: 'PATCH' | 'POST',
   body: unknown,
   schema: z.ZodType<T>,
 ): Promise<T> {
@@ -114,5 +140,79 @@ export async function fetchSetStatsBatch(request: z.infer<typeof SetStatsBatchRe
   SetStatsBatchRequestSchema.parse(request)
   return fetchApiWithBody('/api/stats/batch', 'PATCH', request, StatsBatchResponseSchema).then(
     (response) => response.stats,
+  )
+}
+
+export type DeathEventFilters = {
+  seasonId?: string
+  playerId?: string
+  dungeonId?: string
+  category?: EventCategory
+}
+
+export async function fetchDeathEvents(filters: DeathEventFilters, before?: string) {
+  const params = new URLSearchParams()
+  if (filters.seasonId) params.set('seasonId', filters.seasonId)
+  if (filters.playerId) params.set('playerId', filters.playerId)
+  if (filters.dungeonId) params.set('dungeonId', filters.dungeonId)
+  if (filters.category) params.set('category', filters.category)
+  if (before) params.set('before', before)
+  const query = params.toString()
+  return fetchEditorApi(`/api/death-events${query ? `?${query}` : ''}`, DeathEventPageSchema)
+}
+
+export async function fetchDeathEvent(eventId: string) {
+  return fetchEditorApi(
+    `/api/death-events/${encodeURIComponent(eventId)}`,
+    DeathEventResponseSchema,
+  ).then((response) => response.event)
+}
+
+export type ReviewStatusFilter = 'open' | 'resolved' | 'all'
+
+export const REVIEW_QUEUE_LIMIT = 500
+
+export async function fetchReviewQueue(status: ReviewStatusFilter) {
+  // The server lists at most 500; `total` says when more are held than listed.
+  return fetchEditorApi(
+    `/api/review-items?status=${encodeURIComponent(status)}&limit=${REVIEW_QUEUE_LIMIT}`,
+    ReviewQueueSchema,
+  )
+}
+
+export async function fetchCreateCorrection(eventId: string, request: CreateCorrectionRequest) {
+  CreateCorrectionRequestSchema.parse(request)
+  return fetchApiWithBody(
+    `/api/death-events/${encodeURIComponent(eventId)}/corrections`,
+    'POST',
+    request,
+    CorrectionResponseSchema,
+  )
+}
+
+export async function fetchReprocessReviewItems(reviewItemIds: string[]) {
+  return fetchApiWithBody(
+    '/api/review-items/reprocess',
+    'POST',
+    { reviewItemIds },
+    ReprocessResponseSchema,
+  )
+}
+
+export async function fetchAssignReviewCharacter(itemId: string, characterId: string) {
+  return fetchApiWithBody(
+    `/api/review-items/${encodeURIComponent(itemId)}/assign-character`,
+    'POST',
+    { characterId },
+    ReprocessResponseSchema,
+  )
+}
+
+export async function fetchAssignReviewDungeon(itemId: string, dungeonId: string) {
+  return fetchApiWithBody(
+    `/api/review-items/${encodeURIComponent(itemId)}/assign-dungeon`,
+    'POST',
+    { dungeonId },
+    ReprocessResponseSchema,
   )
 }

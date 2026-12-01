@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { initWriteOutboxStore, subscribeOutbox } from '../lib/write-outbox/store'
-import type { PendingWrite } from '../lib/write-outbox/types'
+import type { PendingWrite, SetPlayerStatsWrite } from '../lib/write-outbox/types'
 
 export function useWriteOutboxWrites(): readonly PendingWrite[] {
   const [writes, setWrites] = useState<readonly PendingWrite[]>([])
@@ -21,7 +21,7 @@ export function useSetPlayerStatsOutboxStatus(playerId?: string, seasonId?: stri
   }
 
   const write = writes.find(
-    (entry) =>
+    (entry): entry is SetPlayerStatsWrite =>
       entry.type === 'set-player-stats' &&
       entry.payload.playerId === playerId &&
       entry.payload.seasonId === seasonId,

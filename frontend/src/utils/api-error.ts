@@ -13,6 +13,9 @@ export type ApiErrorKind =
 /** Stable code for a revision-protected write based on outdated data (ADR 002). */
 export const STALE_REVISION_CODE = 'stale_revision'
 
+/** Stable code for a correction based on an outdated event revision (ADR 001). */
+export const STALE_EVENT_REVISION_CODE = 'stale_event_revision'
+
 export class ApiError extends Error {
   readonly kind: ApiErrorKind
   readonly status?: number
@@ -94,11 +97,50 @@ export function isStaleRevisionError(error: unknown): boolean {
   return isApiError(error) && error.kind === 'conflict' && error.code === STALE_REVISION_CODE
 }
 
+/**
+ * True only for a 409 carrying `stale_event_revision`: the death event was
+ * reclassified after the editor loaded it. Same rules as stale_revision: the
+ * outbox parks the write in `conflict` and never resends it blindly.
+ */
+export function isStaleEventRevisionError(error: unknown): boolean {
+  return isApiError(error) && error.kind === 'conflict' && error.code === STALE_EVENT_REVISION_CODE
+}
+
+/** Either revision conflict: the write was based on data the server has since changed. */
+export function isRevisionConflictError(error: unknown): boolean {
+  return isStaleRevisionError(error) || isStaleEventRevisionError(error)
+}
+
+export const STALE_EVENT_REVISION_MESSAGE =
+  'This death was reclassified on the server after you changed it. Re-apply your change on the latest version or discard it.'
+
 export function isNotFoundApiError(error: unknown): boolean {
   return getApiErrorKind(error) === 'not_found'
 }
 
+/**
+ * Editor copy for stable error codes the server returns on review and
+ * correction routes. Checked before the generic kind-based message, so a 422
+ * or 409 with a known code explains itself instead of "unexpected data".
+ */
+const STABLE_CODE_MESSAGES: Record<string, string> = {
+  character_guid_conflict: 'That character is already linked to a different in-game character.',
+  guid_already_assigned:
+    'This in-game character is already linked to another character. Use Re-check instead.',
+  dungeon_map_conflict: 'That dungeon is already linked to a different challenge map.',
+  map_id_already_assigned:
+    'This challenge map is already linked to another dungeon. Use Re-check instead.',
+  negative_aggregate: 'This change would make a displayed total negative. Nothing was changed.',
+  event_id_conflict: 'A held death conflicts with a stored one. Nothing was changed.',
+  transition_not_allowed: 'The death already has that category. Discard this change.',
+  correction_idempotency_conflict:
+    'This change was already used for a different correction. Discard it and choose again.',
+}
+
 export function getUserFacingErrorMessage(error: unknown): string {
+  const codeMessage = isApiError(error) && error.code ? STABLE_CODE_MESSAGES[error.code] : undefined
+  if (codeMessage) return codeMessage
+
   switch (getApiErrorKind(error)) {
     case 'auth':
       return 'Your access link may have expired. Check the shared link and try again.'
@@ -115,9 +157,9 @@ export function getUserFacingErrorMessage(error: unknown): string {
     case 'validation':
       return 'The server returned unexpected data. Try refreshing the page.'
     case 'conflict':
-      return isStaleRevisionError(error)
-        ? STALE_REVISION_MESSAGE
-        : 'The server rejected this change because it conflicts with newer data.'
+      if (isStaleRevisionError(error)) return STALE_REVISION_MESSAGE
+      if (isStaleEventRevisionError(error)) return STALE_EVENT_REVISION_MESSAGE
+      return 'The server rejected this change because it conflicts with newer data.'
     case 'abort':
       return 'The request was cancelled.'
     case 'unknown':

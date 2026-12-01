@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { useLocation } from 'react-router-dom'
 import { useOnlineStatus } from '../hooks/online-status-context'
 import { useQueryRestorePending } from '../hooks/query-restore-context'
 import { useConnectionTimingSignals } from '../hooks/usePageConnectionState'
@@ -16,16 +17,18 @@ import { isBackgroundRefreshConnectionState } from '../lib/connection-state'
 import { getPageConnectionResults } from '../lib/page-connection'
 import { retryOutboxSync } from '../lib/write-outbox/sync'
 import type { PendingWrite } from '../lib/write-outbox/types'
+import { REVIEW_PATH } from '../utils/routes'
 
 /** Writes not already surfaced by the current page's local sync status. */
 function getGlobalOutboxWrites(
   writes: readonly PendingWrite[],
   localOutboxScope?: { playerId: string; seasonId: string },
+  isReviewPage = false,
 ): readonly PendingWrite[] {
-  if (!localOutboxScope) return writes
-
   return writes.filter((write) => {
-    if (write.type !== 'set-player-stats') return true
+    // The Review page shows every queued reclassification next to its death.
+    if (write.type === 'correct-death-event') return !isReviewPage
+    if (!localOutboxScope) return true
 
     return !(
       write.payload.playerId === localOutboxScope.playerId &&
@@ -59,6 +62,7 @@ export function ConnectionStatusProvider({ children }: { children: ReactNode }) 
   const isError = pageInput?.isError ?? DEFAULT_PAGE_INPUT.isError
   const hasRecoverableError = pageInput?.hasRecoverableError ?? false
   const localOutboxScope = pageInput?.localOutboxScope
+  const isReviewPage = useLocation().pathname === REVIEW_PATH
   const isFetchActive = isFetching || isPending
 
   const { slowFetch, justReconnected } = useConnectionTimingSignals(isOnline, isFetchActive)
@@ -101,12 +105,12 @@ export function ConnectionStatusProvider({ children }: { children: ReactNode }) 
   // state, so this only recomputes when the outbox or page scope changes.
   const { globalFailedWrites, globalConflictedWrites } = useMemo(() => {
     if (!canWrite) return { globalFailedWrites: [], globalConflictedWrites: [] }
-    const unscoped = getGlobalOutboxWrites(outboxWrites, localOutboxScope)
+    const unscoped = getGlobalOutboxWrites(outboxWrites, localOutboxScope, isReviewPage)
     return {
       globalFailedWrites: unscoped.filter((write) => write.status === 'failed'),
       globalConflictedWrites: unscoped.filter((write) => write.status === 'conflict'),
     }
-  }, [canWrite, outboxWrites, localOutboxScope])
+  }, [canWrite, outboxWrites, localOutboxScope, isReviewPage])
 
   const bannerContent = useMemo(() => {
     if (globalFailedWrites.length > 0) {
@@ -119,9 +123,13 @@ export function ConnectionStatusProvider({ children }: { children: ReactNode }) 
     // Conflicts are resolved on the player's profile (re-apply or discard);
     // a global retry would resend stale data, so none is offered here.
     if (globalConflictedWrites.length > 0) {
+      const statsConflict = globalConflictedWrites.some(
+        (write) => write.type === 'set-player-stats',
+      )
       return {
-        message:
-          'A saved edit conflicts with newer stats. Open that player’s profile to review it.',
+        message: statsConflict
+          ? 'A saved edit conflicts with newer stats. Open that player’s profile to review it.'
+          : 'A saved reclassification conflicts with a newer change. Open the Review page to resolve it.',
         showRetry: false,
       }
     }
@@ -133,7 +141,7 @@ export function ConnectionStatusProvider({ children }: { children: ReactNode }) 
     return pageResults.bannerContent
   }, [
     globalFailedWrites.length,
-    globalConflictedWrites.length,
+    globalConflictedWrites,
     isPageRefreshing,
     pageResults.bannerContent,
     pageResults.connectionState,
