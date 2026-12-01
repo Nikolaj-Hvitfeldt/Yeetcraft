@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"yeetcraft/backend/internal/config"
 	"yeetcraft/backend/internal/database"
 )
 
@@ -559,42 +558,4 @@ func splitSQLStatements(sqlText string) []string {
 	}
 
 	return statements
-}
-
-// OpenTestPool is a helper for future integration tests that need a guarded pool.
-func OpenTestPool(ctx context.Context) (*pgxpool.Pool, config.DatabaseConfig, error) {
-	databaseConfig, err := LoadTestDatabaseConfig()
-	if err != nil {
-		return nil, config.DatabaseConfig{}, err
-	}
-
-	pool, err := database.NewPool(ctx, databaseConfig)
-	if err != nil {
-		return nil, config.DatabaseConfig{}, err
-	}
-
-	if pool == nil {
-		return nil, config.DatabaseConfig{}, GuardError{Message: "database is not configured"}
-	}
-
-	var databaseName string
-	if err := pool.QueryRow(ctx, "select current_database()").Scan(&databaseName); err != nil {
-		pool.Close()
-		return nil, config.DatabaseConfig{}, fmt.Errorf("read current database: %w", err)
-	}
-
-	if err := RequireTestDatabaseName(databaseName); err != nil {
-		pool.Close()
-		return nil, config.DatabaseConfig{}, err
-	}
-
-	return pool, databaseConfig, nil
-}
-
-// PingWithTimeout verifies connectivity within a short deadline.
-func PingWithTimeout(ctx context.Context, pool *pgxpool.Pool) error {
-	pingContext, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	return pool.Ping(pingContext)
 }

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,7 +92,7 @@ var codeToExample = map[string]string{
 }
 
 func TestCompanionAPIKeyFailsClosedOnIngestOnly(t *testing.T) {
-	for _, configured := range []string{"", "   ", "too-short-companion-key"} {
+	for _, configured := range []string{"", "   ", "too-short-companion-key", strings.Repeat("c", MinAPIKeyLength-1)} {
 		router, ingestCalls := newCompanionTestRouter(testAPIKey, configured, nil)
 
 		recorder := doRequest(router, http.MethodPost, companionRoute, map[string]string{"X-API-Key": testAPIKey})
@@ -104,6 +105,18 @@ func TestCompanionAPIKeyFailsClosedOnIngestOnly(t *testing.T) {
 		if patch.Code != http.StatusOK {
 			t.Fatalf("browser PATCH must keep working without a companion key, got %d", patch.Code)
 		}
+	}
+}
+
+// The companion key uses the same MinAPIKeyLength as API_KEY, after trimming.
+func TestCompanionAPIKeyAcceptsMinimumLength(t *testing.T) {
+	minimumKey := strings.Repeat("c", MinAPIKeyLength)
+	router, ingestCalls := newCompanionTestRouter(testAPIKey, " "+minimumKey+" ", nil)
+	if recorder := doRequest(router, http.MethodPost, companionRoute, map[string]string{"X-API-Key": minimumKey}); recorder.Code != http.StatusOK {
+		t.Fatalf("expected a MinAPIKeyLength companion key to be accepted, got %d", recorder.Code)
+	}
+	if *ingestCalls != 1 {
+		t.Fatalf("expected one ingest call, got %d", *ingestCalls)
 	}
 }
 

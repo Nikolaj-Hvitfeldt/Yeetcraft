@@ -313,25 +313,6 @@ func decodeJSONRequest(responseWriter http.ResponseWriter, request *http.Request
 	return true
 }
 
-func validateStatTarget(responseWriter http.ResponseWriter, playerID string, seasonID string, dungeonID string) bool {
-	if !isValidUUID(playerID) {
-		WriteError(responseWriter, http.StatusBadRequest, "Bad Request", "playerId must be a valid UUID.")
-		return false
-	}
-
-	if !isValidUUID(seasonID) {
-		WriteError(responseWriter, http.StatusBadRequest, "Bad Request", "seasonId must be a valid UUID.")
-		return false
-	}
-
-	if !isValidUUID(dungeonID) {
-		WriteError(responseWriter, http.StatusBadRequest, "Bad Request", "dungeonId must be a valid UUID.")
-		return false
-	}
-
-	return true
-}
-
 func isValidUUID(value string) bool {
 	return uuidPattern.MatchString(value)
 }

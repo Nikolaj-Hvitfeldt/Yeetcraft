@@ -214,10 +214,11 @@ func requireReadParity(t *testing.T, ctx context.Context, expected []preLedgerRo
 	t.Helper()
 	transaction := openPreLedgerTable(t, ctx, expected)
 
-	leaderboard, err := integrationRepo.ListLeaderboard(ctx, seasonID)
+	seasonLeaders, err := integrationRepo.GetSeasonLeaders(ctx, seasonID)
 	if err != nil {
-		t.Fatalf("ListLeaderboard: %v", err)
+		t.Fatalf("GetSeasonLeaders: %v", err)
 	}
+	leaderboard := seasonLeaders.Leaderboard
 	if legacy := legacyLeaderboard(t, ctx, transaction, seasonID); !reflect.DeepEqual(leaderboard, legacy) {
 		t.Fatalf("leaderboard parity:\nnew %#v\nold %#v", leaderboard, legacy)
 	}
@@ -230,10 +231,7 @@ func requireReadParity(t *testing.T, ctx context.Context, expected []preLedgerRo
 		t.Fatalf("season dungeons parity:\nnew %#v\nold %#v", dungeons, legacy)
 	}
 
-	leaders, err := integrationRepo.ListDungeonMistakeLeaders(ctx, seasonID)
-	if err != nil {
-		t.Fatalf("ListDungeonMistakeLeaders: %v", err)
-	}
+	leaders := seasonLeaders.DungeonMistakeLeaders
 	if legacy := legacyMistakeLeaders(t, ctx, transaction, seasonID); !reflect.DeepEqual(leaders, legacy) {
 		t.Fatalf("mistake leaders parity:\nnew %#v\nold %#v", leaders, legacy)
 	}
