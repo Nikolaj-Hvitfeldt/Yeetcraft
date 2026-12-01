@@ -19,7 +19,7 @@ const (
 
 // ClientRunID recomputes the contract clientRunId digest.
 func ClientRunID(startInstant string, challengeMapID int, keystoneLevel int) string {
-	return "sha256:" + hex.EncodeToString(lengthPrefixedDigest(
+	return "sha256:" + hex.EncodeToString(LengthPrefixedDigest(
 		domainTagRun,
 		startInstant,
 		strconv.Itoa(challengeMapID),
@@ -29,7 +29,7 @@ func ClientRunID(startInstant string, challengeMapID int, keystoneLevel int) str
 
 // ClientEventID recomputes the contract clientEventId digest.
 func ClientEventID(clientRunID string, characterGUID string, deathInstant string, ordinal int64) string {
-	return "sha256:" + hex.EncodeToString(lengthPrefixedDigest(
+	return "sha256:" + hex.EncodeToString(LengthPrefixedDigest(
 		domainTagDeath,
 		clientRunID,
 		characterGUID,
@@ -137,7 +137,7 @@ func EventFingerprint(event Event) string {
 		)
 	}
 
-	return hex.EncodeToString(lengthPrefixedDigest(fields...))
+	return hex.EncodeToString(LengthPrefixedDigest(fields...))
 }
 
 // InBatchConflict reports the first clientEventId that appears more than once in
@@ -154,10 +154,10 @@ func InBatchConflict(events []Event) (string, bool) {
 	return "", false
 }
 
-// lengthPrefixedDigest hashes fields as 32-bit big-endian length + UTF-8 bytes,
+// LengthPrefixedDigest hashes fields as 32-bit big-endian length + UTF-8 bytes,
 // matching the contract identifier recipe. Wire fields are ASCII by schema, so
 // NFC normalization is the identity.
-func lengthPrefixedDigest(fields ...string) []byte {
+func LengthPrefixedDigest(fields ...string) []byte {
 	hash := sha256.New()
 	var lengthBuffer [4]byte
 	for _, field := range fields {

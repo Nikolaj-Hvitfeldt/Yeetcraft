@@ -261,6 +261,19 @@ func TestCompanionIngestTransportAndEnvelopeErrors(t *testing.T) {
 		requireCompanionError(t, recorder, http.StatusUnsupportedMediaType, CompanionCodeUnsupportedMediaType)
 	})
 
+	t.Run("non-utf-8 charset is 415", func(t *testing.T) {
+		for _, contentType := range []string{"application/json; charset=iso-8859-1", "application/json; charset=utf-16"} {
+			request := newIngestRequest(validBody)
+			request.Header.Set("Content-Type", contentType)
+			fake := &fakeIngestRepository{}
+			recorder, _ := serveIngest(t, fake, request)
+			requireCompanionError(t, recorder, http.StatusUnsupportedMediaType, CompanionCodeUnsupportedMediaType)
+			if fake.callCount != 0 {
+				t.Fatalf("%s must not reach the repository", contentType)
+			}
+		}
+	})
+
 	t.Run("gzip content encoding is 415", func(t *testing.T) {
 		request := newIngestRequest(validBody)
 		request.Header.Set("Content-Encoding", "gzip")

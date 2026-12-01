@@ -3,6 +3,7 @@ package companion
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 	"regexp"
 	"sort"
@@ -35,11 +36,6 @@ func keySet(keys ...string) map[string]struct{} {
 		set[key] = struct{}{}
 	}
 	return set
-}
-
-// IsWireUUID reports whether value matches the contract's lowercase UUID pattern.
-func IsWireUUID(value string) bool {
-	return uuidPattern.MatchString(value)
 }
 
 func validateEnvelope(tree any) (Batch, error) {
@@ -152,7 +148,10 @@ func validateEvent(rawEvent any, path string) (Event, error) {
 	if !present {
 		return Event{}, schemaFailure(path + ".ordinal is required")
 	}
-	ordinal, ok := integerValue(rawOrdinal, 0, 1<<62)
+	// The schema has no maximum: any non-negative integer is structurally valid.
+	// Values above int64 are clamped; ValidateEventSemantics rejects anything above
+	// int32 per event as invalid_ordinal instead of failing the whole request.
+	ordinal, ok := nonNegativeInteger(rawOrdinal)
 	if !ok {
 		return Event{}, schemaFailure(path + ".ordinal must be a non-negative integer")
 	}
@@ -421,4 +420,24 @@ func truncate(value string, maximum int) string {
 		return value
 	}
 	return value[:maximum]
+}
+
+// nonNegativeInteger accepts any integral JSON number >= 0 (JSON Schema
+// "integer" with only a minimum) and clamps values above int64 to MaxInt64.
+func nonNegativeInteger(raw any) (int64, bool) {
+	number, isNumber := raw.(json.Number)
+	if !isNumber {
+		return 0, false
+	}
+
+	value, _, err := big.ParseFloat(number.String(), 10, 1024, big.ToZero)
+	if err != nil || !value.IsInt() || value.Sign() < 0 {
+		return 0, false
+	}
+
+	converted, accuracy := value.Int64()
+	if accuracy != big.Exact {
+		return math.MaxInt64, true
+	}
+	return converted, true
 }

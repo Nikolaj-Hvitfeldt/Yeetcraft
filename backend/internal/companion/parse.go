@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"unicode/utf8"
 )
 
@@ -135,9 +134,6 @@ func invalidJSON(err error) error {
 	var envelopeError *EnvelopeError
 	if errors.As(err, &envelopeError) {
 		return err
-	}
-	if errors.Is(err, io.EOF) {
-		return &EnvelopeError{Code: CodeInvalidJSON, Message: "Request body is not valid JSON"}
 	}
 	return &EnvelopeError{Code: CodeInvalidJSON, Message: "Request body is not valid JSON"}
 }

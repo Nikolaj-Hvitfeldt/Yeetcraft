@@ -145,8 +145,8 @@ func replaceManualAdjustments(ctx context.Context, transaction pgx.Tx, cell aggr
 }
 
 // refreshAggregateCell recomputes the cell snapshot from player_dungeon_totals and
-// increments its revision by exactly one. A negative derived total violates the
-// snapshot CHECK and is reported as ErrNegativeAggregate.
+// increments its revision by exactly one. Negative derived totals are rejected from
+// the view itself (ErrNegativeAggregate), not only by the snapshot CHECK.
 func refreshAggregateCell(ctx context.Context, transaction pgx.Tx, cell aggregateCell) (StatRow, error) {
 	var statRow StatRow
 	err := transaction.QueryRow(ctx, `
@@ -163,6 +163,7 @@ func refreshAggregateCell(ctx context.Context, transaction pgx.Tx, cell aggregat
 			on totals.player_id = $1::uuid
 			and totals.season_id = $2::uuid
 			and totals.dungeon_id = $3::uuid
+		where coalesce(totals.deaths, 0) >= 0 and coalesce(totals.yeets, 0) >= 0
 		on conflict (player_id, season_id, dungeon_id)
 		do update set
 			deaths = excluded.deaths,
@@ -187,6 +188,10 @@ func refreshAggregateCell(ctx context.Context, transaction pgx.Tx, cell aggregat
 		&statRow.Revision,
 	)
 	if err != nil {
+		// No row: the derived totals (the view) are negative, so nothing was written.
+		if errors.Is(err, pgx.ErrNoRows) {
+			return StatRow{}, ErrNegativeAggregate
+		}
 		var pgError *pgconn.PgError
 		if errors.As(err, &pgError) && pgError.Code == "23514" {
 			return StatRow{}, ErrNegativeAggregate

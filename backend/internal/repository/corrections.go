@@ -2,8 +2,6 @@ package repository
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -12,6 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"yeetcraft/backend/internal/companion"
 )
 
 // Website corrections (ADR 001). One transaction: correction idempotency check,
@@ -88,7 +88,7 @@ func NewCorrectionsRepository(pool *pgxpool.Pool) CorrectionsRepository {
 }
 
 func correctionFingerprint(request CorrectionRequest) string {
-	digest := lengthPrefixed(
+	digest := companion.LengthPrefixedDigest(
 		"yeetcraft-correction-v1",
 		request.DeathEventID,
 		request.Actor,
@@ -96,17 +96,6 @@ func correctionFingerprint(request CorrectionRequest) string {
 		request.ToCategory,
 	)
 	return hex.EncodeToString(digest)
-}
-
-func lengthPrefixed(fields ...string) []byte {
-	hash := sha256.New()
-	var lengthBuffer [4]byte
-	for _, field := range fields {
-		binary.BigEndian.PutUint32(lengthBuffer[:], uint32(len(field)))
-		hash.Write(lengthBuffer[:])
-		hash.Write([]byte(field))
-	}
-	return hash.Sum(nil)
 }
 
 func (correctionsRepository CorrectionsRepository) ApplyCorrection(ctx context.Context, request CorrectionRequest) (CorrectionResult, error) {

@@ -253,3 +253,18 @@ func extractFirstEvent(t *testing.T, body []byte) string {
 	}
 	return strings.TrimSpace(text[start+1 : end])
 }
+
+func TestHugeOrdinalIsPerEventInvalidOrdinal(t *testing.T) {
+	valid := string(readExample(t, "request/minimal-trash-death.json"))
+
+	for _, ordinal := range []string{"2147483648", "9223372036854775808", "1e30"} {
+		body := strings.Replace(valid, `"ordinal": 0`, `"ordinal": `+ordinal, 1)
+		batch, err := ParseBatch([]byte(body))
+		if err != nil {
+			t.Fatalf("ordinal %s is schema-valid (no maximum), got %v", ordinal, err)
+		}
+		if got := ValidateEventSemantics(batch.Events[0]); got != RejectInvalidOrdinal {
+			t.Fatalf("ordinal %s: expected invalid_ordinal, got %q", ordinal, got)
+		}
+	}
+}
