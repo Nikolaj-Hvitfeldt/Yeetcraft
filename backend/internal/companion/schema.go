@@ -3,11 +3,8 @@ package companion
 import (
 	"encoding/json"
 	"fmt"
-	"math"
-	"math/big"
 	"regexp"
 	"sort"
-	"strings"
 )
 
 // Patterns copied from contracts/companion/v1/schema/ingest-batch-request.schema.json.
@@ -379,7 +376,7 @@ func optionalWireID(fields object, key string, path string) (*int, error) {
 	return &converted, nil
 }
 
-// integerValue accepts JSON numbers whose value is integral (JSON Schema
+// integerValue accepts JSON numbers whose value is exactly integral (JSON Schema
 // "integer" semantics, so 1.0 is an integer) within [minimum, maximum].
 func integerValue(raw any, minimum int64, maximum int64) (int64, bool) {
 	number, isNumber := raw.(json.Number)
@@ -387,25 +384,11 @@ func integerValue(raw any, minimum int64, maximum int64) (int64, bool) {
 		return 0, false
 	}
 
-	text := number.String()
-	if !strings.ContainsAny(text, ".eE") {
-		parsed, ok := new(big.Int).SetString(text, 10)
-		if !ok || !parsed.IsInt64() {
-			return 0, false
-		}
-		value := parsed.Int64()
-		return value, value >= minimum && value <= maximum
-	}
-
-	floatValue, _, err := big.ParseFloat(text, 10, 256, big.ToNearestEven)
-	if err != nil || !floatValue.IsInt() {
+	value, overflow, ok := parseJSONInteger(number.String())
+	if !ok || overflow {
 		return 0, false
 	}
-	intValue, accuracy := floatValue.Int64()
-	if accuracy != big.Exact {
-		return 0, false
-	}
-	return intValue, intValue >= minimum && intValue <= maximum
+	return value, value >= minimum && value <= maximum
 }
 
 func joinPath(path string, key string) string {
@@ -430,14 +413,10 @@ func nonNegativeInteger(raw any) (int64, bool) {
 		return 0, false
 	}
 
-	value, _, err := big.ParseFloat(number.String(), 10, 1024, big.ToZero)
-	if err != nil || !value.IsInt() || value.Sign() < 0 {
+	value, _, ok := parseJSONInteger(number.String())
+	if !ok || value < 0 {
 		return 0, false
 	}
-
-	converted, accuracy := value.Int64()
-	if accuracy != big.Exact {
-		return math.MaxInt64, true
-	}
-	return converted, true
+	// Overflowing positive values are already clamped to MaxInt64.
+	return value, true
 }
