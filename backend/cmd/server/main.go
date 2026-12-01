@@ -89,8 +89,8 @@ func run() error {
 		companionRateLimiter,
 		companionIngestHandler.IngestDeathsBatch,
 	)
-	if !appmiddleware.CompanionAPIKeyUsable(appConfig.CompanionAPIKey) {
-		log.Printf("COMPANION_API_KEY missing or shorter than %d characters; companion ingest returns 503", appmiddleware.MinCompanionAPIKeyLength)
+	if !appmiddleware.APIKeyUsable(appConfig.CompanionAPIKey) {
+		log.Printf("COMPANION_API_KEY missing or shorter than %d characters; companion ingest returns 503", appmiddleware.MinAPIKeyLength)
 	}
 
 	if !appmiddleware.APIKeyUsable(appConfig.APIKey) {
