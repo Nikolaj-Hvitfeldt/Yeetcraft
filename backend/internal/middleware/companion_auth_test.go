@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	testCompanionKey = "test-companion-key"
-	companionRoute   = "/api/companion/v1/deaths/batch"
+	testCompanionKey = "test-companion-key-0123456789abcdef"
+	companionRoute   = CompanionIngestPath
 )
 
 type companionErrorEnvelope struct {
@@ -25,8 +25,8 @@ type companionErrorEnvelope struct {
 	} `json:"error"`
 }
 
-// newCompanionTestRouter mirrors server wiring: browser API_KEY on PATCH, companion
-// key plus rate limit on ingest.
+// newCompanionTestRouter uses the same RegisterCompanionIngestRoute as the server,
+// plus a browser API_KEY PATCH route for key-separation checks.
 func newCompanionTestRouter(apiKey string, companionKey string, limiter *CompanionRateLimiter) (*chi.Mux, *int) {
 	ingestCalls := 0
 	router := chi.NewRouter()
@@ -38,7 +38,7 @@ func newCompanionTestRouter(apiKey string, companionKey string, limiter *Compani
 	if limiter == nil {
 		limiter = NewCompanionRateLimiter(6000, 1000)
 	}
-	router.With(CompanionAPIKey(companionKey), limiter.Middleware).Post(companionRoute, func(responseWriter http.ResponseWriter, _ *http.Request) {
+	RegisterCompanionIngestRoute(router, companionKey, limiter, func(responseWriter http.ResponseWriter, _ *http.Request) {
 		ingestCalls++
 		responseWriter.WriteHeader(http.StatusOK)
 	})
@@ -91,7 +91,7 @@ var codeToExample = map[string]string{
 }
 
 func TestCompanionAPIKeyFailsClosedOnIngestOnly(t *testing.T) {
-	for _, configured := range []string{"", "   "} {
+	for _, configured := range []string{"", "   ", "too-short-companion-key"} {
 		router, ingestCalls := newCompanionTestRouter(testAPIKey, configured, nil)
 
 		recorder := doRequest(router, http.MethodPost, companionRoute, map[string]string{"X-API-Key": testAPIKey})

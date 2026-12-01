@@ -4,7 +4,6 @@ import (
 	"context"
 	"log"
 	"net/http"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/joho/godotenv"
@@ -65,15 +64,16 @@ func main() {
 		appConfig.Companion.RateLimitPerMinute,
 		appConfig.Companion.RateLimitBurst,
 	)
-	companionRouter := router.With(
-		// Auth first: unauthenticated traffic is rejected before it can drain the
-		// shared bucket (behind a proxy every caller has the same peer address).
-		appmiddleware.CompanionAPIKey(appConfig.CompanionAPIKey),
-		companionRateLimiter.Middleware,
+	// Auth runs before the limiter so unauthenticated traffic cannot drain the shared
+	// bucket (behind a proxy every caller has the same peer address).
+	appmiddleware.RegisterCompanionIngestRoute(
+		router,
+		appConfig.CompanionAPIKey,
+		companionRateLimiter,
+		companionIngestHandler.IngestDeathsBatch,
 	)
-	companionRouter.Post("/api/companion/v1/deaths/batch", companionIngestHandler.IngestDeathsBatch)
-	if strings.TrimSpace(appConfig.CompanionAPIKey) == "" {
-		log.Printf("COMPANION_API_KEY not configured; companion ingest returns 503")
+	if !appmiddleware.CompanionAPIKeyUsable(appConfig.CompanionAPIKey) {
+		log.Printf("COMPANION_API_KEY missing or shorter than %d characters; companion ingest returns 503", appmiddleware.MinCompanionAPIKeyLength)
 	}
 
 	serverAddress := appConfig.Server.Address()
