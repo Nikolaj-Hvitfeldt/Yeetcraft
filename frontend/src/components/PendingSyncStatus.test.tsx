@@ -15,7 +15,7 @@ describe('PendingSyncStatus conflict state', () => {
       <PendingSyncStatus
         status="conflict"
         lastError="Stats changed on the server."
-        conflictDetails={['D1: 2 deaths, 0 yeets']}
+        conflictDetails={[{ dungeonId: 'd1', text: 'D1: 2 deaths, 0 yeets' }]}
         onRetry={vi.fn()}
         onReapply={onReapply}
         onDiscard={onDiscard}

@@ -85,13 +85,13 @@ export const STALE_REVISION_MESSAGE =
   'These stats changed on the server after you edited them. Re-apply your edit on the latest stats or discard it.'
 
 /**
- * True for a 409 that means "your edit was based on an outdated revision".
- * A 409 without a recognizable code is treated as stale too: the stats batch
- * route has no other conflict, and assuming staleness never overwrites data.
+ * True only for a 409 carrying the stable `stale_revision` code: "your edit
+ * was based on an outdated revision". Any other 409 (another code, or a
+ * code-less body from a proxy) is a plain non-retryable conflict, so it can't
+ * trap a write in a re-apply loop that can never succeed.
  */
 export function isStaleRevisionError(error: unknown): boolean {
-  if (!isApiError(error) || error.kind !== 'conflict') return false
-  return error.code === undefined || error.code === STALE_REVISION_CODE
+  return isApiError(error) && error.kind === 'conflict' && error.code === STALE_REVISION_CODE
 }
 
 export function isNotFoundApiError(error: unknown): boolean {

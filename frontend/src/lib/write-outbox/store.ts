@@ -305,15 +305,6 @@ export async function requeueConflictedWrite(
   return true
 }
 
-export async function removeWriteById(writeId: string): Promise<PendingWrite | undefined> {
-  await initWriteOutboxStore()
-  const target = writesCache.find((write) => write.id === writeId)
-  if (!target) return undefined
-  writesCache = writesCache.filter((write) => write.id !== writeId)
-  await persistCurrentWrites()
-  return target
-}
-
 export async function updateWrite(
   id: string,
   patch: Partial<Pick<PendingWrite, 'status' | 'attempts' | 'lastError' | 'updatedAt'>>,

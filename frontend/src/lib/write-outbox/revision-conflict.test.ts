@@ -534,7 +534,26 @@ describe('stale_revision outbox handling', () => {
           ],
           freshStats({ d1: 1 }).dungeons,
         ),
-      ).toEqual(['D1: 1 death, 3 yeets', 'Unknown dungeon: 0 deaths, 1 yeet'])
+      ).toEqual([
+        { dungeonId: 'd1', text: 'D1: 1 death, 3 yeets' },
+        { dungeonId: 'x', text: 'Unknown dungeon: 0 deaths, 1 yeet' },
+      ])
+    })
+
+    it('keys lines by dungeon id so identical text cannot collide', () => {
+      const lines = describeQueuedStats(
+        [
+          { dungeonId: 'x1', deaths: 0, yeets: 1 },
+          { dungeonId: 'x2', deaths: 0, yeets: 1 },
+        ],
+        [],
+      )
+
+      expect(lines.map((line) => line.text)).toEqual([
+        'Unknown dungeon: 0 deaths, 1 yeet',
+        'Unknown dungeon: 0 deaths, 1 yeet',
+      ])
+      expect(new Set(lines.map((line) => line.dungeonId)).size).toBe(2)
     })
   })
 })

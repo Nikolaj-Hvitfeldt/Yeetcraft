@@ -3,7 +3,8 @@ import type { PlayerStatsResponse } from '../../api/types'
 import { getUserFacingErrorMessage } from '../../utils/api-error'
 import { applyPendingStatsWritesToQueryCache } from './apply-pending-to-cache'
 import { invalidateSetPlayerStatsQueries } from './reconcile-queries'
-import { findWriteById, removeWriteById, requeueConflictedWrite, updateWrite } from './store'
+import { withExpectedRevision } from './merge'
+import { findWriteById, removeWriteByDedupeKey, requeueConflictedWrite, updateWrite } from './store'
 import { syncOutbox } from './sync'
 import type { SetPlayerStatsBatchRequest } from './types'
 
@@ -23,27 +24,32 @@ export function rebaseSetPlayerStatsPayload(
     ...payload,
     stats: payload.stats.map((row) => {
       const freshRow = freshByDungeonId.get(row.dungeonId)
-      if (!freshRow) return row
-
-      const { dungeonId, deaths, yeets } = row
-      return freshRow.revision === undefined
-        ? { dungeonId, deaths, yeets }
-        : { dungeonId, deaths, yeets, expectedRevision: freshRow.revision }
+      return freshRow ? withExpectedRevision(row, freshRow.revision) : row
     }),
   }
 }
 
-/** One readable line per queued dungeon row, e.g. "Ara-Kara: 3 deaths, 1 yeet". */
+export type QueuedStatLine = {
+  /** Dungeon id: unique per queued write, so it is safe as a React key. */
+  dungeonId: string
+  /** e.g. "Ara-Kara: 3 deaths, 1 yeet" */
+  text: string
+}
+
+/** One readable line per queued dungeon row. */
 export function describeQueuedStats(
   stats: SetPlayerStatsBatchRequest['stats'],
   dungeons: PlayerStatsResponse['dungeons'],
-): string[] {
+): QueuedStatLine[] {
   const namesById = new Map(
     dungeons.map((row) => [row.dungeon.id, row.dungeon.shortName ?? row.dungeon.name]),
   )
   return stats.map((row) => {
     const name = namesById.get(row.dungeonId) ?? 'Unknown dungeon'
-    return `${name}: ${pluralize(row.deaths, 'death')}, ${pluralize(row.yeets, 'yeet')}`
+    return {
+      dungeonId: row.dungeonId,
+      text: `${name}: ${pluralize(row.deaths, 'death')}, ${pluralize(row.yeets, 'yeet')}`,
+    }
   })
 }
 
@@ -99,9 +105,9 @@ export async function discardConflictedWrite(
   const write = findWriteById(writeId)
   if (!write || write.status !== 'conflict') return false
 
-  const removed = await removeWriteById(writeId)
-  if (removed?.type === 'set-player-stats') {
-    await invalidateSetPlayerStatsQueries(queryClient, removed.payload)
+  await removeWriteByDedupeKey(write.dedupeKey)
+  if (write.type === 'set-player-stats') {
+    await invalidateSetPlayerStatsQueries(queryClient, write.payload)
   }
   return true
 }

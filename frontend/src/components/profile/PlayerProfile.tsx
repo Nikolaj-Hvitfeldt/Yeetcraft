@@ -83,16 +83,18 @@ export function PlayerProfile() {
 
   const outboxStatus = useSetPlayerStatsOutboxStatus(playerStats?.player.id, selectedSeasonId)
   const [isResolvingConflict, setIsResolvingConflict] = useState(false)
-  const pendingSyncStatus = useMemo(() => {
-    if (!canWrite || !outboxStatus) return null
-    return {
-      ...outboxStatus,
-      conflictDetails:
-        outboxStatus.status === 'conflict' && playerStats
-          ? describeQueuedStats(outboxStatus.stats, playerStats.dungeons)
-          : undefined,
-    }
-  }, [canWrite, outboxStatus, playerStats])
+  // Plain derivation: outboxStatus is a new object every render, so a memo
+  // would never hit, and describeQueuedStats only runs while in conflict.
+  const pendingSyncStatus =
+    canWrite && outboxStatus
+      ? {
+          ...outboxStatus,
+          conflictDetails:
+            outboxStatus.status === 'conflict' && playerStats
+              ? describeQueuedStats(outboxStatus.stats, playerStats.dungeons)
+              : undefined,
+        }
+      : null
 
   async function resolveConflict(resolve: (writeId: string) => Promise<unknown>) {
     if (pendingSyncStatus?.status !== 'conflict' || isResolvingConflict) return

@@ -1,4 +1,5 @@
 import type { DungeonStats, SeasonSummary } from '../../api/types'
+import type { QueuedStatLine } from '../../lib/write-outbox/resolve-conflict'
 import type { WriteStatus } from '../../lib/write-outbox/types'
 import { PendingSyncStatus } from '../PendingSyncStatus'
 import { DungeonTableRow } from './DungeonTableRow'
@@ -165,7 +166,7 @@ interface DungeonBreakdownSectionProps {
   pendingSyncStatus?: {
     status: WriteStatus
     lastError?: string
-    conflictDetails?: readonly string[]
+    conflictDetails?: readonly QueuedStatLine[]
   } | null
   onPendingSyncRetry?: () => void
   onConflictReapply?: () => void

@@ -1,3 +1,4 @@
+import type { QueuedStatLine } from '../lib/write-outbox/resolve-conflict'
 import type { WriteStatus } from '../lib/write-outbox/types'
 
 type PendingSyncStatusProps = {
@@ -5,7 +6,7 @@ type PendingSyncStatusProps = {
   lastError?: string
   onRetry?: () => void
   /** Conflict only: queued edit lines to show the user what they would keep. */
-  conflictDetails?: readonly string[]
+  conflictDetails?: readonly QueuedStatLine[]
   /** Conflict only: re-base the queued edit on the latest stats and send it. */
   onReapply?: () => void
   /** Conflict only: drop the queued edit and keep the server totals. */
@@ -45,7 +46,7 @@ export function PendingSyncStatus({
       {status === 'conflict' && conflictDetails && conflictDetails.length > 0 ? (
         <ul aria-label="Your saved edit" className="w-full font-normal text-amber-100/80">
           {conflictDetails.map((line) => (
-            <li key={line}>{line}</li>
+            <li key={line.dungeonId}>{line.text}</li>
           ))}
         </ul>
       ) : null}

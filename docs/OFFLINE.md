@@ -66,11 +66,14 @@ against a backend without revision support: no revision on reads means no
   `expectedRevision`, because the newer edit was made on top of the queued
   values. A write in `conflict` stays in `conflict` when more edits merge into
   it.
-- **Stale detection.** A 409 whose body has stable code `stale_revision` is
-  stale. The client reads the code from `error` (string), `code`, or
-  `error.code`. A 409 with no recognizable code is also treated as stale,
-  because that never overwrites data. Any other 409 code is a non-retryable
-  failure.
+- **Stale detection.** Only a 409 whose body has the stable code
+  `stale_revision` is stale. The backend sends
+  `{ "error": "stale_revision", "message": "…", "conflicts": [...] }`. The
+  client reads the code from `error` (string), `code`, or `error.code`, and
+  ignores `conflicts`. Any other 409, including one with no recognizable code
+  (for example a proxy page), is a non-retryable `failed` write. It is not a
+  conflict, so it can't loop through re-apply. The server's revision check
+  still blocks a stale overwrite if it is retried manually.
 - **On stale** (background sync or an online save):
   1. The payload is kept in the outbox with status `conflict` and is never
      dropped or resent blindly.

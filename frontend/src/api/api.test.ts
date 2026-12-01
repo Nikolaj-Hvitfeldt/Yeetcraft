@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchPlayerRoster, fetchSeasons, fetchSetStatsBatch } from './api'
-import { ApiError, isRetryableError, isStaleRevisionError } from '../utils/api-error'
+import {
+  ApiError,
+  getUserFacingErrorMessage,
+  isRetryableError,
+  isStaleRevisionError,
+  STALE_REVISION_MESSAGE,
+} from '../utils/api-error'
 
 vi.mock('../lib/fetch-with-timeout', () => ({
   fetchWithTimeout: vi.fn(),
@@ -122,15 +128,19 @@ describe('PATCH /api/stats/batch revision handling', () => {
     expect(isRetryableError(error)).toBe(false)
   })
 
-  it('treats a 409 without a stable code as stale', async () => {
-    vi.mocked(fetchWithTimeout).mockResolvedValueOnce(
-      new Response(JSON.stringify({ error: 'Conflict', message: 'Conflict.' }), { status: 409 }),
-    )
+  it.each([
+    ['human-text error', JSON.stringify({ error: 'Conflict', message: 'Conflict.' })],
+    ['non-JSON proxy body', '<html>409 Conflict</html>'],
+  ])('does not treat a code-less 409 (%s) as stale', async (_label, body) => {
+    vi.mocked(fetchWithTimeout).mockResolvedValueOnce(new Response(body, { status: 409 }))
 
     const error = await fetchSetStatsBatch(request).catch((caught: unknown) => caught)
 
+    expect((error as ApiError).kind).toBe('conflict')
     expect((error as ApiError).code).toBeUndefined()
-    expect(isStaleRevisionError(error)).toBe(true)
+    expect(isStaleRevisionError(error)).toBe(false)
+    expect(isRetryableError(error)).toBe(false)
+    expect(getUserFacingErrorMessage(error)).not.toBe(STALE_REVISION_MESSAGE)
   })
 
   it('does not treat a 409 with another code as stale', async () => {

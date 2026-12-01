@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useOnlineStatus } from '../hooks/online-status-context'
 import { useQueryRestorePending } from '../hooks/query-restore-context'
 import { useConnectionTimingSignals } from '../hooks/usePageConnectionState'
-import { useConflictedOutboxWrites, useFailedOutboxWrites } from '../hooks/useWriteOutboxStatus'
+import { useWriteOutboxWrites } from '../hooks/useWriteOutboxStatus'
 import { useWriteAccess } from '../hooks/useWriteAccess'
 import {
   ConnectionRefreshRegistrarContext,
@@ -49,8 +49,7 @@ export function ConnectionStatusProvider({ children }: { children: ReactNode }) 
   const registerPageRefresh = useCallback((isRefreshing: boolean) => {
     setIsPageRefreshing(isRefreshing)
   }, [])
-  const failedWrites = useFailedOutboxWrites()
-  const conflictedWrites = useConflictedOutboxWrites()
+  const outboxWrites = useWriteOutboxWrites()
   const canWrite = useWriteAccess()
   const isOnline = useOnlineStatus()
   const isRestorePending = useQueryRestorePending()
@@ -98,15 +97,16 @@ export function ConnectionStatusProvider({ children }: { children: ReactNode }) 
     void retryOutboxSync(queryClient)
   }, [queryClient])
 
-  const globalFailedWrites = useMemo(
-    () => (canWrite ? getGlobalOutboxWrites(failedWrites, localOutboxScope) : []),
-    [canWrite, failedWrites, localOutboxScope],
-  )
-
-  const globalConflictedWrites = useMemo(
-    () => (canWrite ? getGlobalOutboxWrites(conflictedWrites, localOutboxScope) : []),
-    [canWrite, conflictedWrites, localOutboxScope],
-  )
+  // One outbox subscription, split by status. `outboxWrites` is subscription
+  // state, so this only recomputes when the outbox or page scope changes.
+  const { globalFailedWrites, globalConflictedWrites } = useMemo(() => {
+    if (!canWrite) return { globalFailedWrites: [], globalConflictedWrites: [] }
+    const unscoped = getGlobalOutboxWrites(outboxWrites, localOutboxScope)
+    return {
+      globalFailedWrites: unscoped.filter((write) => write.status === 'failed'),
+      globalConflictedWrites: unscoped.filter((write) => write.status === 'conflict'),
+    }
+  }, [canWrite, outboxWrites, localOutboxScope])
 
   const bannerContent = useMemo(() => {
     if (globalFailedWrites.length > 0) {

@@ -34,7 +34,8 @@ export function mergeSetPlayerStatsPayload(
   }
 }
 
-function withExpectedRevision(
+/** The row with `expectedRevision` replaced, or removed when undefined. */
+export function withExpectedRevision(
   row: SetPlayerStatsBatchRequest['stats'][number],
   expectedRevision: number | undefined,
 ): SetPlayerStatsBatchRequest['stats'][number] {
