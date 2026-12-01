@@ -48,16 +48,24 @@ attribution.
 ### Database and API
 
 - `backend/db/schema.sql` contains `players`, `characters`, `seasons`,
-  `dungeons`, `season_dungeons`, and `player_dungeon_stats`.
-- There is no `encounters`, `runs`, or `death_events` table.
-- Statistics are stored at player × season × dungeon granularity.
-- `PATCH /api/stats/batch` writes absolute aggregate values.
-- Reads are public; writes require the existing API key middleware.
+  `dungeons`, `season_dungeons`, `player_dungeon_stats`, and (Phase 3) the
+  companion ingest and ledger tables: `companion_runs`, `death_events`,
+  `death_event_causes`, `companion_review_items`, `death_event_corrections`,
+  `stat_adjustments`, `companion_ingest_batches`.
+- There is no `encounters` table; `death_events.encounter_id` stores the raw
+  journal encounter ID only.
+- Displayed statistics are still player × season × dungeon. They are derived
+  from accepted death events plus a legacy baseline and a manual adjustment
+  ([ADR 002](./adr/002-revision-protected-adjustment-ledger.md)).
+- `PATCH /api/stats/batch` accepts absolute values and replaces the manual
+  adjustment; optional `expectedRevision` protects against stale writes.
+- Reads are public; browser writes require the existing API key middleware.
 - Public `GET /api/players` returns the player roster with characters and
   **never** includes character `guid` values.
-- There is no companion ingest **route** yet. A canonical draft contract now
-  exists at [`contracts/companion/v1/`](../contracts/companion/v1/README.md)
-  (**reviewed, not implemented**).
+- Companion ingest is implemented at `POST /api/companion/v1/deaths/batch`
+  ([`contracts/companion/v1/`](../contracts/companion/v1/README.md)) behind a
+  separate `COMPANION_API_KEY`; keep it disabled in production until the
+  frontend sends `expectedRevision`.
 
 ### Frontend
 

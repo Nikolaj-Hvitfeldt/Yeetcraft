@@ -31,7 +31,7 @@ Without `DATABASE_URL` (or `DB_*` fields), the server starts but API requests re
 DATABASE_URL=postgresql://postgres.[project-ref]:[password]@aws-0-[region].pooler.supabase.com:6543/postgres
 ```
 
-RLS is enabled on all tables with **no public policies**, so only the backend (postgres role) can read/write. The React app calls the Go API, not Supabase directly.
+RLS is enabled on all tables with **no public policies**, so only the backend (postgres role) can read/write. RLS for pre-Phase-3 tables is configured on the hosted project, not in the SQL files; migration 005 enables it in SQL for `characters` and every Phase 3 table, and the `player_dungeon_totals` view is `security_invoker` so it does not bypass RLS. The React app calls the Go API, not Supabase directly.
 
 The Go pool enables simple-protocol mode when a Supabase transaction pooler URL is detected.
 
@@ -44,7 +44,10 @@ The Go pool enables simple-protocol mode when a Supabase transaction pooler URL 
 | `DATABASE_URL` | Supabase/Postgres URI (preferred) |
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Alternative connection fields |
 | `DB_SSL_MODE` | PostgreSQL `sslmode` (default: `require`) |
-| `API_KEY` | Required for writes; empty/missing fails closed (503 on PATCH) |
+| `API_KEY` | Required for browser writes (PATCH stats, corrections); empty/missing fails closed (503) |
+| `COMPANION_API_KEY` | Companion ingest key, separate from `API_KEY`. Empty/missing fails closed with 503 `companion_api_unconfigured` on `POST /api/companion/v1/deaths/batch` only. Leave unset in production until the frontend sends `expectedRevision` |
+| `COMPANION_RATE_LIMIT_PER_MINUTE` | Optional ingest rate per client address (default `30`) |
+| `COMPANION_RATE_LIMIT_BURST` | Optional ingest burst (default `10`) |
 | `CORS_ALLOWED_ORIGINS` | Optional comma-separated browser origins |
 
 ## Frontend

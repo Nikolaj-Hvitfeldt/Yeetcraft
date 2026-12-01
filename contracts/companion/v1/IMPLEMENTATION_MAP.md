@@ -1,6 +1,8 @@
 # Companion v1 — Phase 3 implementation file map
 
-> **Status: Draft — file map only; not implemented**
+> **Status: Phase 3 backend implemented** (branch `feat/phase-3/companion-ingest`).
+> Companion writes stay disabled in production until the frontend sends
+> `expectedRevision` (ADR 002 rollout). Per-path status is in the tables below.
 
 | Field | Value |
 | ----- | ----- |
@@ -10,9 +12,9 @@
 | Sibling map | `yeetcraft-companion/docs/PHASE_2_FILE_MAP.md` (companion Phase 2; not in this repository) |
 | Canonical contract | [`CONTRACT.md`](./CONTRACT.md), [`schema/`](./schema/), [`examples/`](./examples/) |
 
-This document is a **file map**, not a new protocol. WP1–WP4 semantics remain frozen in this directory and in [`docs/adr/`](../../../docs/adr/README.md). Do not treat paths below as existing code unless **Status** is `existing`.
+This document is a **file map**, not a new protocol. WP1–WP4 semantics remain frozen in this directory and in [`docs/adr/`](../../../docs/adr/README.md).
 
-No route, migration, handler, or table listed as `to create` exists today.
+Phase 3 landed every path marked `implemented (Phase 3)` or `extended (Phase 3)`. Verified behavior is documented in [`docs/API.md`](../../../docs/API.md) and [`docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md). Implementation decisions that the frozen texts left open are recorded in [Phase 3 decisions](#phase-3-decisions-implementation-not-wire-changes) below.
 
 ---
 
@@ -30,21 +32,19 @@ No route, migration, handler, or table listed as `to create` exists today.
 
 ---
 
-## Sequencing blockers (before ingest implementation)
+## Sequencing blockers (resolved)
 
-Phase 3 ingest handlers, event tables, and GUID resolution **must not start** until the following schema prerequisites exist in both `backend/db/schema.sql` (fresh databases) and a numbered migration (hosted databases).
+Both prerequisites landed in `backend/db/schema.sql` and numbered migrations before ingest code.
 
-### 1. Character slice — **not Phase 3**; separate Yeetcraft work
+### 1. Character slice — resolved by `003_characters.sql`
 
-**Blocker:** nullable unique `characters.guid` does not exist. Verified today: [`backend/db/schema.sql`](../../../backend/db/schema.sql) has `players`, `seasons`, `dungeons`, `season_dungeons`, and `player_dungeon_stats` only.
+Nullable unique `characters.guid`, the public roster (GUIDs never returned), and frontend character tags landed from [`docs/CHARACTERS_AND_BOSS_NEMESIS.md`](../../../docs/CHARACTERS_AND_BOSS_NEMESIS.md).
 
-Implement the character slice from [`docs/CHARACTERS_AND_BOSS_NEMESIS.md`](../../../docs/CHARACTERS_AND_BOSS_NEMESIS.md) **before** Phase 3 ingest. That brief owns the character file list (`schema.sql`, `backend/db/migrations/`, seed, public roster reads, frontend character tags). This map does not re-specify that slice.
+**Migration numbering (actual):** `003_characters.sql` (character slice), `004_season_bounds_and_challenge_map_id.sql` (blocker 2), `005_companion_ingest_and_adjustment_ledger.sql` (ingest, events, ledger, corrections, aggregate revision).
 
-**Migration numbering:** the only numbered migration verified today is [`backend/db/migrations/002_functions_and_security.sql`](../../../backend/db/migrations/002_functions_and_security.sql). The character slice consumes the **next unused** migration number(s). Phase 3 must **not** guess `003` or `004` in this document. Record the actual next number **after** the character slice lands.
+### 2. Season bounds and dungeon map ID — resolved by `004_season_bounds_and_challenge_map_id.sql`
 
-### 2. Season bounds and dungeon map ID — **Phase 3 schema, before ingest code**
-
-These columns are absent today and are **blockers for ingest implementation** (season resolution and challenge `MapID` lookup in [`CONTRACT.md`](./CONTRACT.md)):
+These columns were the **blockers for ingest implementation** (season resolution and challenge `MapID` lookup in [`CONTRACT.md`](./CONTRACT.md)):
 
 | Change | Table / column | Constraint |
 | ------ | -------------- | ---------- |
@@ -65,7 +65,7 @@ Ingest-time-current assignment on missing, overlapping, or contradictory evidenc
 | --------- | ---- | ------------------ |
 | Prepare | [`backend/internal/testdb/client.go`](../../../backend/internal/testdb/client.go) `Prepare` | Applies [`backend/db/schema.sql`](../../../backend/db/schema.sql) once on an empty `_test` database, then seeds. Does **not** iterate `backend/db/migrations/`. |
 | Schema path helper | [`backend/internal/testdb/paths.go`](../../../backend/internal/testdb/paths.go) | `SchemaSQLPath`, `SeedSQLPath`, `ResetStatsSQLPath` only. No migrations directory helper. |
-| Table probe | [`backend/internal/testdb/guard.go`](../../../backend/internal/testdb/guard.go) `ApplicationTables` | `seasons`, `players`, `dungeons`, `season_dungeons`, `player_dungeon_stats`. |
+| Table probe | [`backend/internal/testdb/guard.go`](../../../backend/internal/testdb/guard.go) `ApplicationTables` | All application tables, including `characters` and the Phase 3 tables. |
 | Docs | [`docs/TESTING.md`](../../../docs/TESTING.md) | Documents `prepare` as “apply `schema.sql` once, then seed”. Local testdb Postgres is [`docker-compose.yml`](../../../docker-compose.yml) (`127.0.0.1:55432`), not hosted Supabase. |
 
 Consequence: a table or function that exists **only** in a numbered migration never appears in testdb or `go test ./internal/repository -tags=integration`. That gap already applies to [`002_functions_and_security.sql`](../../../backend/db/migrations/002_functions_and_security.sql) relative to `schema.sql`.
@@ -83,22 +83,23 @@ Phase 3 ingest does **not** teach `Prepare` to iterate `backend/db/migrations/`.
 
 ## Phase 3 file map (Yeetcraft)
 
-**Owner** is this repository unless noted. **Status:** `existing` = verified on disk now; `to create` = planned Phase 3 path, not present.
+**Owner** is this repository unless noted. **Status:** `implemented (Phase 3)` = created in Phase 3; `extended (Phase 3)` = existing file changed in Phase 3; `existing` = present and not changed by Phase 3.
 
 ### Schema, seed, testdb
 
 | Path | Status | Phase | Role |
 | ---- | ------ | ----- | ---- |
-| `backend/db/schema.sql` | existing — extend | 3 (after character slice) | Fresh-database DDL: season bounds, `dungeons.challenge_map_id`, ingest/event/quarantine/adjustment/correction tables. Must stay aligned with numbered migrations. |
-| `backend/db/migrations/002_functions_and_security.sql` | existing — do not renumber | pre-Phase 3 | Current highest numbered migration. Leave in place. |
-| `backend/db/migrations/<NNN>_*.sql` | to create | 3 | Additive migrations. **`<NNN>` is assigned only after the character slice.** First Phase 3 migration(s): `starts_at`/`ends_at` and `challenge_map_id` before ingest tables. Later: batch fingerprint, runs, events, causes, quarantine, adjustment ledger, correction audit, aggregate revision. |
-| `backend/db/testdata/seed.sql` | existing — extend | 3 | Synthetic season bounds, challenge map IDs, character GUIDs (after character slice), ingest/quarantine/adjustment fixtures. No real GUIDs, names, realms, credentials, or URLs. |
-| `backend/db/testdata/reset_stats.sql` | existing — extend | 3 | Restore derived aggregates, revisions, and replaceable adjustments to the seeded baseline. |
-| `backend/internal/testdb/client.go` | existing — extend | 3 | `Prepare` / seed / reset / verify. Keep applying `schema.sql` only; do not iterate numbered migrations in Phase 3. |
-| `backend/internal/testdb/paths.go` | existing — extend | 3 | Keep schema/seed/reset paths. No migrations helper in Phase 3. |
-| `backend/internal/testdb/guard.go` | existing — extend | 3 | Expand `ApplicationTables` when new public tables exist. |
-| `backend/internal/testdb/fixtures.go` | existing — extend | 3 | Synthetic IDs only. Isolation-season insert currently uses `(id, name, expansion, is_current)` — must gain bounds after `starts_at`/`ends_at`. |
-| `backend/internal/testdb/integration.go` | existing — extend | 3 | `EnsureIsolationSeasonFixtures` SQL must match the new `seasons` shape. |
+| `backend/db/schema.sql` | extended (Phase 3) | 3 (after character slice) | Fresh-database DDL: season bounds, `dungeons.challenge_map_id`, ingest/event/quarantine/adjustment/correction tables. Must stay aligned with numbered migrations. |
+| `backend/db/migrations/002_functions_and_security.sql` | existing — do not renumber | pre-Phase 3 | Leave in place. Its `increment_player_dungeon_stats` bypasses the ledger and must not be used after 005. |
+| `backend/db/migrations/004_season_bounds_and_challenge_map_id.sql` | implemented (Phase 3) | 3 | `starts_at`/`ends_at` (non-overlapping) and `challenge_map_id`. |
+| `backend/db/migrations/005_companion_ingest_and_adjustment_ledger.sql` | implemented (Phase 3) | 3 | Aggregate `revision`, `stat_adjustments` + legacy baseline import, `companion_ingest_batches`, `companion_runs`, `death_events`, `death_event_causes`, `companion_review_items`, `death_event_corrections`, `player_dungeon_totals` view (`security_invoker`), RLS on new tables and `characters`. Verified identical to fresh `schema.sql` via `pg_dump --schema-only`. |
+| `backend/db/testdata/seed.sql` | extended (Phase 3) | 3 | Synthetic season bounds, challenge map IDs, character GUIDs (after character slice), ingest/quarantine/adjustment fixtures. No real GUIDs, names, realms, credentials, or URLs. |
+| `backend/db/testdata/reset_stats.sql` | extended (Phase 3) | 3 | Restore derived aggregates, revisions, and replaceable adjustments to the seeded baseline. |
+| `backend/internal/testdb/client.go` | extended (Phase 3) | 3 | `Prepare` / seed / reset / verify. Keep applying `schema.sql` only; do not iterate numbered migrations in Phase 3. |
+| `backend/internal/testdb/paths.go` | existing (unchanged) | 3 | Keep schema/seed/reset paths. No migrations helper in Phase 3. |
+| `backend/internal/testdb/guard.go` | extended (Phase 3) | 3 | Expand `ApplicationTables` when new public tables exist. |
+| `backend/internal/testdb/fixtures.go` | extended (Phase 3) | 3 | Synthetic IDs only. Isolation-season insert currently uses `(id, name, expansion, is_current)` — must gain bounds after `starts_at`/`ends_at`. |
+| `backend/internal/testdb/integration.go` | extended (Phase 3) | 3 | `EnsureIsolationSeasonFixtures` SQL must match the new `seasons` shape. |
 | `backend/cmd/testdb/main.go` | existing — touch only if Prepare CLI semantics change | 3 | testdb entrypoint. |
 | `docker-compose.yml`, `Makefile`, `scripts/testdb.ps1` | existing — do not treat as ingest | DX | Local `yeetcraft_test` on `127.0.0.1:55432`. Not hosted Supabase. |
 
@@ -110,54 +111,55 @@ Keep handlers thin. Put SQL, joins, aggregation, and transactions in `internal/r
 
 | Path | Status | Phase | Role |
 | ---- | ------ | ----- | ---- |
-| `backend/internal/repository/stats.go` | existing — extend | 3 | Public reads and `SetStatsBatch`. Evolve PATCH to revision-protected adjustment replace ([ADR 002](../../../docs/adr/002-revision-protected-adjustment-ledger.md)); keep current JSON read shapes unless a later task changes them. |
+| `backend/internal/repository/stats.go` | extended (Phase 3) | 3 | Public reads and `SetStatsBatch`. Evolve PATCH to revision-protected adjustment replace ([ADR 002](../../../docs/adr/002-revision-protected-adjustment-ledger.md)); keep current JSON read shapes unless a later task changes them. |
 | `backend/internal/repository/leaders.go` | existing — touch only if derived totals change leader SQL | 3 | Season leaders. Preserve public behavior. |
-| `backend/internal/repository/season_resolve.go` | to create | 3 | Resolve run-start instant against non-overlapping `starts_at`/`ends_at`; validate companion `seasonId` hint; corroborate `(seasonId, dungeonId)` membership. Dungeon membership never establishes a season alone. |
-| `backend/internal/repository/ingest.go` | to create | 3 | Envelope already validated: one transaction, `batchId` fingerprint replay/`batch_conflict`, ordered per-event accept/duplicate/`needs_review`/reject, GUID → character, map ID → dungeon. |
-| `backend/internal/repository/events.go` | to create | 3 | Canonical event rows (`clientEventId`, server default `category = death`, event revision). Duplicate identical fingerprint must not reset website corrections. |
-| `backend/internal/repository/adjustments.go` | to create | 3 | Legacy baseline import, one replaceable manual adjustment per player × season × dungeon × category, aggregate revision. |
-| `backend/internal/repository/corrections.go` | to create | 3 | Allowed transition matrix, `expectedEventRevision`, correction idempotency, audit insert, aggregate side effects ([ADR 001](../../../docs/adr/001-post-ingest-classification-and-corrections.md)). |
+| `backend/internal/repository/season_resolve.go` | implemented (Phase 3) | 3 | Resolve run-start instant against non-overlapping `starts_at`/`ends_at`; validate companion `seasonId` hint; corroborate `(seasonId, dungeonId)` membership. Dungeon membership never establishes a season alone. |
+| `backend/internal/repository/ingest.go` | implemented (Phase 3) | 3 | Envelope already validated: one transaction, `batchId` fingerprint replay/`batch_conflict`, ordered per-event accept/duplicate/`needs_review`/reject, GUID → character, map ID → dungeon. |
+| `backend/internal/repository/events.go` | implemented (Phase 3) | 3 | Canonical event rows (`clientEventId`, server default `category = death`, event revision). Duplicate identical fingerprint must not reset website corrections. |
+| `backend/internal/repository/adjustments.go` | implemented (Phase 3) | 3 | Legacy baseline import, one replaceable manual adjustment per player × season × dungeon × category, aggregate revision. |
+| `backend/internal/repository/corrections.go` | implemented (Phase 3) | 3 | Allowed transition matrix, `expectedEventRevision`, correction idempotency, audit insert, aggregate side effects ([ADR 001](../../../docs/adr/001-post-ingest-classification-and-corrections.md)). |
+| `backend/internal/companion/` | implemented (Phase 3; not in the original map) | 3 | Wire package with no DB/HTTP deps: single-document JSON decode with depth and duplicate-key checks, structural validation mirroring the request JSON Schema, semantic checks, `clientRunId`/`clientEventId` recomputation, immutable event fingerprint. Keeps the handler thin. |
 
 ### Handlers, config, auth, server wiring
 
 | Path | Status | Phase | Role |
 | ---- | ------ | ----- | ---- |
-| `backend/internal/config/config.go` | existing — extend | 3 | Load `COMPANION_API_KEY` separately from `API_KEY`. Empty companion key fails closed on the ingest route only. |
-| `backend/.env.example` | existing — extend | 3 | Placeholder `COMPANION_API_KEY` comment; no real secrets. |
+| `backend/internal/config/config.go` | extended (Phase 3) | 3 | Load `COMPANION_API_KEY` separately from `API_KEY`. Empty companion key fails closed on the ingest route only. |
+| `backend/.env.example` | extended (Phase 3) | 3 | Placeholder `COMPANION_API_KEY` comment; no real secrets. |
 | `backend/internal/middleware/auth.go` | existing — do not reuse for companion | 3 | Browser `API_KEY` for `PATCH /api/stats/batch` and website corrections. |
-| `backend/internal/middleware/companion_auth.go` | to create | 3 | **Second** middleware instance: `COMPANION_API_KEY`, `X-API-Key` or `Authorization: Bearer`, no `?token=`, **503** `companion_api_unconfigured` when empty. |
-| `backend/internal/middleware/companion_ratelimit.go` | to create | 3 | Route-level rate limit on ingest; **429** `rate_limit_exceeded`. |
+| `backend/internal/middleware/companion_auth.go` | implemented (Phase 3) | 3 | **Second** middleware instance: `COMPANION_API_KEY`, `X-API-Key` or `Authorization: Bearer`, no `?token=`, **503** `companion_api_unconfigured` when empty. |
+| `backend/internal/middleware/companion_ratelimit.go` | implemented (Phase 3) | 3 | Route-level rate limit on ingest; **429** `rate_limit_exceeded`. |
 | `backend/internal/handler/response.go` | existing — do not change public error shape by default | 3 | Current `{error, message}` helpers for existing routes. |
-| `backend/internal/handler/companion_errors.go` | to create | 3 | Contract error envelope (`error.code` / `message` / `retryable`) for ingest only. Do not silently replace existing public API errors. |
-| `backend/internal/handler/companion_ingest.go` | to create | 3 | `POST /api/companion/v1/deaths/batch`: decode, limits, schema/version checks, call ingest repository, map outcomes. Never reuse `PATCH /api/stats/batch`. UUID check: see [UUID validation](#uuid-validation). |
-| `backend/internal/handler/corrections.go` | to create | 3 | Website correction route (not companion wire). Protect with existing `API_KEY` middleware. |
-| `backend/internal/handler/stats.go` | existing — extend | 3 | Additive `expectedRevision` on PATCH once ADR 002 ships; expose revision on editor reads. |
-| `backend/cmd/server/main.go` | existing — extend | 3 | Wire companion auth + ingest route; keep public GETs and `API_KEY` PATCH. Audit accepted/rejected **batch metadata** without payloads or credentials. |
+| `backend/internal/handler/companion_errors.go` | implemented (Phase 3) | 3 | Contract error envelope (`error.code` / `message` / `retryable`) for ingest only. Do not silently replace existing public API errors. |
+| `backend/internal/handler/companion_ingest.go` | implemented (Phase 3) | 3 | `POST /api/companion/v1/deaths/batch`: decode, limits, schema/version checks, call ingest repository, map outcomes. Never reuse `PATCH /api/stats/batch`. UUID check: see [UUID validation](#uuid-validation). |
+| `backend/internal/handler/corrections.go` | implemented (Phase 3) | 3 | Website correction route (not companion wire). Protect with existing `API_KEY` middleware. |
+| `backend/internal/handler/stats.go` | extended (Phase 3) | 3 | Additive `expectedRevision` on PATCH once ADR 002 ships; expose revision on editor reads. |
+| `backend/cmd/server/main.go` | extended (Phase 3) | 3 | Wire companion auth + ingest route; keep public GETs and `API_KEY` PATCH. Audit accepted/rejected **batch metadata** without payloads or credentials. |
 
 ### Guarded tests and fixtures
 
 | Path | Status | Phase | Role |
 | ---- | ------ | ----- | ---- |
-| `backend/internal/handler/companion_ingest_test.go` | to create | 3 | Status codes, auth fail-closed, limits, version mismatch, ordered results. Synthetic bodies only. |
-| `backend/internal/handler/corrections_test.go` | to create | 3 | Transition matrix, stale event revision, idempotency conflict. |
-| `backend/internal/handler/stats_batch_test.go` | existing — extend | 3 | `expectedRevision` / `stale_revision` once PATCH evolves. |
-| `backend/internal/middleware/auth_routes_test.go` | existing — extend or companion-specific sibling | 3 | Prove companion key ≠ `API_KEY`; empty companion key → 503 on ingest only. |
-| `backend/internal/middleware/companion_auth_test.go` | to create | 3 | Companion auth unit tests. |
-| `backend/internal/repository/stats_integration_test.go` | existing — extend | 3 | Guarded `_test` DB; adjustment/revision parity. |
-| `backend/internal/repository/ingest_integration_test.go` | to create | 3 | `-tags=integration`, `YEETCRAFT_TEST_MODE=1`, `TEST_DATABASE_URL`. Atomic batch, replay, `batch_conflict`, `event_id_conflict`, unknown GUID quarantine, unmapped map ID, season `needs_review`, rollback. |
-| `backend/internal/repository/season_resolve_test.go` | to create | 3 | Bounds gaps/overlaps, stale hint, out-of-pool dungeon. Unit and/or integration as appropriate. |
-| `backend/internal/repository/corrections_integration_test.go` | to create | 3 | Correction + aggregate revision in one transaction. |
+| `backend/internal/handler/companion_ingest_test.go` | implemented (Phase 3) | 3 | Status codes, auth fail-closed, limits, version mismatch, ordered results. Synthetic bodies only. |
+| `backend/internal/handler/corrections_test.go` | implemented (Phase 3) | 3 | Transition matrix, stale event revision, idempotency conflict. |
+| `backend/internal/handler/stats_batch_test.go` | existing (unchanged); sibling `stats_batch_revision_test.go` added | 3 | `expectedRevision` / `stale_revision` tests live in the sibling. |
+| `backend/internal/middleware/auth_routes_test.go` | sibling added: `companion_auth_test.go` (Phase 3) | 3 | Prove companion key ≠ `API_KEY`; empty companion key → 503 on ingest only. |
+| `backend/internal/middleware/companion_auth_test.go` | implemented (Phase 3) | 3 | Companion auth unit tests. |
+| `backend/internal/repository/stats_integration_test.go` | extended (Phase 3) | 3 | Rollback test moved to the ledger helpers. Adjustment/revision parity lives in the sibling `ledger_integration_test.go` (old-vs-new read parity, manual replace, stale batch, legacy import). |
+| `backend/internal/repository/ingest_integration_test.go` | implemented (Phase 3) | 3 | `-tags=integration`, `YEETCRAFT_TEST_MODE=1`, `TEST_DATABASE_URL`. Atomic batch, replay, `batch_conflict`, `event_id_conflict`, unknown GUID quarantine, unmapped map ID, season `needs_review`, rollback. |
+| `backend/internal/repository/season_resolve_test.go` | implemented (Phase 3) | 3 | Bounds gaps/overlaps, stale hint, out-of-pool dungeon. Unit and/or integration as appropriate. |
+| `backend/internal/repository/corrections_integration_test.go` | implemented (Phase 3) | 3 | Correction + aggregate revision in one transaction. |
 | `contracts/companion/v1/examples/` | existing — assert against, do not fork | 3 | Handler tests may load these synthetic examples. They remain the canonical fixtures. |
 
-### Documentation (Phase 3 updates; still “planned” until code lands)
+### Documentation (Phase 3 updates)
 
 | Path | Status | Phase | Role |
 | ---- | ------ | ----- | ---- |
-| `docs/API.md` | existing — extend | 3 | Document ingest and correction routes only after they exist. Until then, keep current verified `PATCH /api/stats/batch` behavior distinct from this map. |
-| `docs/ARCHITECTURE.md` | existing — extend | 3 | Companion ingest layer, derived aggregates, separate companion key. Do not describe planned tables as shipping. |
-| `docs/TESTING.md` | existing — extend | 3 | Record that Phase 3 **keeps schema.sql-only testdb** (decision above) and list any new integration packages. Do not document testdb as applying numbered migrations unless a later task implements that. |
+| `docs/API.md` | extended (Phase 3) | 3 | Document ingest and correction routes only after they exist. Until then, keep current verified `PATCH /api/stats/batch` behavior distinct from this map. |
+| `docs/ARCHITECTURE.md` | extended (Phase 3) | 3 | Companion ingest layer, derived aggregates, separate companion key. Do not describe planned tables as shipping. |
+| `docs/TESTING.md` | extended (Phase 3) | 3 | Record that Phase 3 **keeps schema.sql-only testdb** (decision above) and list any new integration packages. Do not document testdb as applying numbered migrations unless a later task implements that. |
 | `docs/OFFLINE.md` | existing — not Phase 3 backend | enablement (see below) | Browser outbox `stale_revision` handling. |
-| `docs/DEVELOPMENT.md` | existing — extend | 3 | `COMPANION_API_KEY` placeholder in the env table. |
+| `docs/DEVELOPMENT.md` | extended (Phase 3) | 3 | `COMPANION_API_KEY` placeholder in the env table. |
 | `docs/adr/README.md` | existing | 1 (done) | Points here. |
 | `contracts/companion/v1/*` | existing | 1 (frozen) | Do not rewrite protocol in Phase 3 except compatibility amendments. |
 
@@ -189,6 +191,38 @@ These are implementation constraints. They do **not** amend [`CONTRACT.md`](./CO
 - Phase 3 ingest must **not** silently reuse `isValidUUID` or tighten the schema `pattern`.
 - Companion and server **generators** should emit RFC 4122 version-4 UUIDs, matching the synthetic examples (`…-4000-8000-…`).
 - Rejecting nil UUIDs or non-v4 IDs on the wire requires an explicit v1 contract amendment, not a handler-only surprise.
+
+Implemented as specified: ingest uses the schema pattern (`companion.IsWireUUID`), not `isValidUUID`. The website correction route, which is not companion wire, keeps `isValidUUID`.
+
+### Phase 3 decisions (implementation, not wire changes)
+
+Choices the frozen contract and ADRs left open, made while the owner was unavailable. Revisit any of them as a separate change.
+
+| Topic | Decision |
+| ----- | -------- |
+| Derived read model | `player_dungeon_totals` view (events + `legacy_import` + `manual`) backs every public aggregate read. `player_dungeon_stats` keeps `revision` and a snapshot re-derived in each write transaction; its `>= 0` CHECK guards displayed totals. |
+| Aggregate revision granularity | One bump per cell per ingest batch (not per event), per PATCH row, per correction. A never-written cell reports `0`. |
+| PATCH `expectedRevision` | Optional. Absent = legacy last-writer-wins so the current frontend keeps working. Any stale row rejects the whole batch with 409 `{ error: "stale_revision", message, conflicts[] }`. Making it required is a later change once the frontend ships it. |
+| Manual adjustment rows | PATCH always upserts both `death` and `yeet` manual rows (amount may be 0 or negative). Legacy rows are only inserted, never updated by application code (no DB trigger, because testdb splits SQL on `;` lines). |
+| Legacy import | Migration 005 imports only cells with no ledger rows and no events; the same statement is `StatsRepository.ImportLegacyBaseline`. |
+| Event identity storage | `death_events` stores the observed GUID, canonical instant text, `died_at` (floored to µs), `player_id` at accept time (aggregation does not follow later character reassignment), and the `seasonId` hint. |
+| Fingerprints | Batch: SHA-256 of the raw body bytes. Event: SHA-256 over the contract's immutable tuple with the same length-prefixed encoding as the ID recipes (tag `yeetcraft-event-fingerprint-v1`); `seasonId` hint excluded. |
+| Concurrency | Transaction-scoped advisory locks per `clientEventId` (key = first 8 bytes of the digest), taken in sorted order, so concurrent installations uploading the same death accept it once. |
+| needs_review precedence | `unknown_character`, then `unmapped_challenge_map`, then `season_needs_review`. |
+| Quarantine re-upload | Re-uploading an open review item re-evaluates it; if it now resolves it is accepted and the item is marked `resolved`. A changed fingerprint for a quarantined `clientEventId` is `event_id_conflict`. |
+| Envelope strictness | Duplicate JSON object keys → `schema_validation_failed`. Integral JSON numbers (for example `1.0`) satisfy `integer`. `environmentalType` is limited to 64 UTF-8 bytes (CONTRACT limits) which is never looser than the schema's 64 characters. Invalid UTF-8 → `invalid_json`. |
+| Rate limit | In-memory token bucket per TCP peer address, before auth; 30/min, burst 10, configurable. Not shared across instances; `X-Forwarded-For` is not trusted. |
+| Errors | Ingest uses the contract envelope; the correction route and PATCH keep `{error, message}` with stable codes (`stale_revision`, `stale_event_revision`, `correction_idempotency_conflict`, `transition_not_allowed`, `negative_aggregate`). |
+| Corrections route | `POST /api/death-events/{eventId}/corrections` behind `API_KEY`; `actor` is client-supplied (1–128 chars). A correction that would make a displayed total negative (for example after a manual PATCH lowered the cell) is rejected with 409 `negative_aggregate`. |
+| Supabase exposure | RLS enabled on new tables and on `characters` (GUIDs); the view is `security_invoker`. |
+
+### Left for Phase 4
+
+- Frontend `expectedRevision` + outbox `stale_revision` handling (in progress separately), then making `expectedRevision` required.
+- Enabling companion writes in production (`COMPANION_API_KEY`) after the frontend change is live, and running migration 005 on the hosted database.
+- Website read routes and UI for death events, the review queue (`companion_review_items`), and corrections; operator flow to map GUIDs and season bounds.
+- Hosted data setup: real `seasons.starts_at/ends_at`, `dungeons.challenge_map_id`, and `characters.guid` (never committed).
+- Optional: persistent/shared rate limiting if the API runs on more than one instance; Nemesis Boss statistics.
 
 ---
 
