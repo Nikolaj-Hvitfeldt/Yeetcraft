@@ -172,6 +172,10 @@ func (client *Client) Verify(ctx context.Context) error {
 		return err
 	}
 
+	if err := client.verifyEncounters(ctx); err != nil {
+		return err
+	}
+
 	for _, dungeon := range seededDungeons {
 		var dungeonName string
 		var challengeMapID int
@@ -558,4 +562,35 @@ func splitSQLStatements(sqlText string) []string {
 	}
 
 	return statements
+}
+
+// verifyEncounters checks the seeded encounter catalog (Phase 7) so Nemesis Boss
+// and event-view tests can rely on it.
+func (client *Client) verifyEncounters(ctx context.Context) error {
+	// A test database prepared before migration 008 has no catalog tables.
+	// Say how to fix it instead of failing on a missing-relation SQL error.
+	var hasCatalog bool
+	if err := client.pool.QueryRow(ctx, `select to_regclass('public.encounters') is not null`).Scan(&hasCatalog); err != nil {
+		return fmt.Errorf("verify encounters: %w", err)
+	}
+	if !hasCatalog {
+		return GuardError{Message: "verify encounters: this test database is older than schema.sql (no encounters table, migration 008); recreate it (scripts/testdb.ps1 destroy, then prepare) or prepare a new _test database"}
+	}
+	for _, encounter := range SeededEncounters {
+		var name string
+		err := client.pool.QueryRow(ctx, `
+			select name from encounters
+			where dungeon_id = $1::uuid and journal_encounter_id = $2
+		`, encounter.DungeonID, encounter.JournalEncounterID).Scan(&name)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("verify encounters: seeded encounter %d is missing", encounter.JournalEncounterID)
+			}
+			return fmt.Errorf("verify encounters: %w", err)
+		}
+		if name != encounter.Name {
+			return fmt.Errorf("verify encounters: encounter %d expected name %q, got %q", encounter.JournalEncounterID, encounter.Name, name)
+		}
+	}
+	return nil
 }

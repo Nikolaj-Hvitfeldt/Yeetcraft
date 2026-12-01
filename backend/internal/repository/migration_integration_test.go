@@ -28,6 +28,7 @@ const (
 	migration005File        = "005_companion_ingest_and_adjustment_ledger.sql"
 	migration006File        = "006_core_rls_player_slug_and_event_feed_index.sql"
 	migration007File        = "007_drop_legacy_stat_columns.sql"
+	migration008File        = "008_encounter_and_cause_name_catalogs.sql"
 	parityGuardMarker       = "-- Parity guard"
 	migrationLockTimeoutSQL = "set local lock_timeout = '5s';"
 )
@@ -520,7 +521,7 @@ func TestMigration007RefusesWithout005(t *testing.T) {
 }
 
 // schema.sql (the fresh-database source of truth) must describe exactly the
-// database that pre-005 + 002 + 005 + 006 + 007 produce.
+// database that pre-005 + 002 + 005 + 006 + 007 + 008 produce.
 func TestSchemaSQLMatchesMigrationChain(t *testing.T) {
 	ctx := context.Background()
 	transaction := openPre005Database(t, ctx)
@@ -530,6 +531,9 @@ func TestSchemaSQLMatchesMigrationChain(t *testing.T) {
 	applyMigration(t, ctx, transaction, migration005File)
 	applyMigration(t, ctx, transaction, migration006File)
 	applyMigration(t, ctx, transaction, migration007File)
+	applyMigration(t, ctx, transaction, migration008File)
+	// 008 is idempotent: a second run (for example a retried rollout) changes nothing.
+	applyMigration(t, ctx, transaction, migration008File)
 	migrated := schemaSnapshot(t, ctx, transaction, migrationScratchSchema)
 
 	useScratchSchema(t, ctx, transaction, schemaSQLScratchSchema, true)

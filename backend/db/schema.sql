@@ -297,6 +297,39 @@ create table death_event_corrections (
 create index death_event_corrections_event_idx
 on death_event_corrections (death_event_id, applied_at);
 
+-- Phase 7 reference catalogs (migration 008). Owner-maintained with SQL; the
+-- companion wire carries only ids. Boss encounters per dungeon, keyed by the
+-- journal encounter id stored in death_events.encounter_id.
+create table encounters (
+  dungeon_id uuid not null references dungeons(id) on delete cascade,
+  journal_encounter_id int not null,
+  name text not null,
+  display_order int not null default 0,
+  created_at timestamptz not null default now(),
+
+  primary key (dungeon_id, journal_encounter_id),
+  constraint encounters_journal_encounter_id_chk check (journal_encounter_id between 1 and 999999),
+  constraint encounters_name_chk check (char_length(name) between 1 and 128),
+  constraint encounters_display_order_chk check (display_order >= 0)
+);
+
+-- Display names for rank-1 cause ids (spell = ability, creature = source NPC).
+create table spell_names (
+  spell_id int primary key,
+  name text not null,
+
+  constraint spell_names_spell_id_chk check (spell_id between 1 and 999999),
+  constraint spell_names_name_chk check (char_length(name) between 1 and 128)
+);
+
+create table creature_names (
+  creature_id int primary key,
+  name text not null,
+
+  constraint creature_names_creature_id_chk check (creature_id between 1 and 999999),
+  constraint creature_names_name_chk check (char_length(name) between 1 and 128)
+);
+
 -- Derived read model (ADR 002): displayed = event-derived + legacy baseline + manual.
 -- ignored events count toward neither deaths nor yeets.
 create view player_dungeon_totals with (security_invoker = true) as
@@ -342,6 +375,9 @@ alter table death_events enable row level security;
 alter table death_event_causes enable row level security;
 alter table companion_review_items enable row level security;
 alter table death_event_corrections enable row level security;
+alter table encounters enable row level security;
+alter table spell_names enable row level security;
+alter table creature_names enable row level security;
 
 -- Backstop for ADR 002 displayed totals: at commit, no touched cell may derive a
 -- negative deaths or yeets total, whoever wrote the ledger or the events (API,

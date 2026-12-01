@@ -112,7 +112,8 @@ changing system boundaries.
   shipped. Behavior: [`docs/API.md`](docs/API.md#companion-ingest); file map
   and implementation decisions:
   [`contracts/companion/v1/IMPLEMENTATION_MAP.md`](contracts/companion/v1/IMPLEMENTATION_MAP.md).
-- Hosted databases need migrations 005–007 in the order given in
+- Hosted databases need migrations 005–007, and 008 before the Phase 7
+  backend, in the order given in
   [`backend/db/migrations/README.md`](backend/db/migrations/README.md).
 - Do not reuse `PATCH /api/stats/batch` as an event-ingest endpoint.
 - Do not implement companion-owned parsing, local SQLite, log watching, or
