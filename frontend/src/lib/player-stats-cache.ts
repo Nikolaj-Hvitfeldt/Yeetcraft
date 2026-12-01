@@ -68,27 +68,75 @@ export function applyStatRowRevisionsToCache(
   }
   if (revisionsByDungeonId.size === 0) return
 
-  const queryKey = queryKeys.playerStats(request.playerId, request.seasonId)
-  const cached = queryClient.getQueryData<PlayerStatsResponse>(queryKey)
-  if (cached) {
-    queryClient.setQueryData(queryKey, applyRevisions(cached, revisionsByDungeonId))
+  const cached = getCachedPlayerStatsEntries(queryClient, request.playerId, request.seasonId)
+  if (cached.byId) {
+    queryClient.setQueryData(
+      cached.byId.queryKey,
+      applyRevisions(cached.byId.data, revisionsByDungeonId),
+    )
   }
+  for (const { queryKey, data } of cached.bySlug) {
+    queryClient.setQueryData(queryKey, applyRevisions(data, revisionsByDungeonId))
+  }
+}
 
+type PlayerStatsQueryKey = ReturnType<typeof queryKeys.playerStats>
+type PlayerStatsBySlugQueryKey = ReturnType<typeof queryKeys.playerStatsBySlug>
+
+export type CachedPlayerStatsEntries = {
+  byId: { queryKey: PlayerStatsQueryKey; data: PlayerStatsResponse } | undefined
+  bySlug: Array<{ queryKey: PlayerStatsBySlugQueryKey; data: PlayerStatsResponse }>
+}
+
+/**
+ * Every cached player-stats response for one player × season: the by-id
+ * entry and each by-slug entry. By-slug keys may omit the season (current
+ * season), and dungeons are shared across seasons, so a slug entry matches
+ * only when both its player and its resolved season match. Every cache
+ * overlay and revision update goes through here.
+ */
+export function getCachedPlayerStatsEntries(
+  queryClient: QueryClient,
+  playerId: string,
+  seasonId: string,
+): CachedPlayerStatsEntries {
+  const queryKey = queryKeys.playerStats(playerId, seasonId)
+  const data = queryClient.getQueryData<PlayerStatsResponse>(queryKey)
+
+  const bySlug: CachedPlayerStatsEntries['bySlug'] = []
   for (const [slugQueryKey, slugPlayerStats] of queryClient.getQueriesData<PlayerStatsResponse>({
     queryKey: queryKeys.playerStatsBySlugRoot(),
   })) {
     if (
       !slugPlayerStats ||
-      slugPlayerStats.player.id !== request.playerId ||
-      slugPlayerStats.season.id !== request.seasonId
+      slugPlayerStats.player.id !== playerId ||
+      slugPlayerStats.season.id !== seasonId
     ) {
       continue
     }
-    queryClient.setQueryData(slugQueryKey, applyRevisions(slugPlayerStats, revisionsByDungeonId))
+    bySlug.push({ queryKey: slugQueryKey as PlayerStatsBySlugQueryKey, data: slugPlayerStats })
   }
+
+  return { byId: data ? { queryKey, data } : undefined, bySlug }
 }
 
-type PlayerStatsBySlugQueryKey = ReturnType<typeof queryKeys.playerStatsBySlug>
+/** Overlay absolute dungeon totals on every cached response for the player × season. */
+export function applyDungeonUpdatesToCache(
+  queryClient: QueryClient,
+  request: SetPlayerStatsBatchRequest,
+): CachedPlayerStatsEntries {
+  const cached = getCachedPlayerStatsEntries(queryClient, request.playerId, request.seasonId)
+  if (cached.byId) {
+    queryClient.setQueryData(
+      cached.byId.queryKey,
+      applyDungeonUpdates(cached.byId.data, request.stats),
+    )
+  }
+  for (const { queryKey, data } of cached.bySlug) {
+    queryClient.setQueryData(queryKey, applyDungeonUpdates(data, request.stats))
+  }
+  return cached
+}
 
 export type PlayerStatsOptimisticContext = {
   previousPlayerStats: PlayerStatsResponse | undefined
@@ -102,34 +150,11 @@ export async function applyPlayerStatsUpdatesToCache(
   queryClient: QueryClient,
   request: SetPlayerStatsBatchRequest,
 ): Promise<PlayerStatsOptimisticContext> {
-  const queryKey = queryKeys.playerStats(request.playerId, request.seasonId)
-
   await queryClient.cancelQueries({ queryKey: queryKeys.playerStatsRoot() })
   await queryClient.cancelQueries({ queryKey: queryKeys.playerStatsBySlugRoot() })
 
-  const previousPlayerStats = queryClient.getQueryData<PlayerStatsResponse>(queryKey)
-  const previousSlugQueries: PlayerStatsOptimisticContext['previousSlugQueries'] = []
-
-  if (previousPlayerStats) {
-    queryClient.setQueryData<PlayerStatsResponse>(
-      queryKey,
-      applyDungeonUpdates(previousPlayerStats, request.stats),
-    )
-  }
-
-  for (const [slugQueryKey, slugPlayerStats] of queryClient.getQueriesData<PlayerStatsResponse>({
-    queryKey: queryKeys.playerStatsBySlugRoot(),
-  })) {
-    if (!slugPlayerStats || slugPlayerStats.player.id !== request.playerId) continue
-
-    previousSlugQueries.push({
-      queryKey: slugQueryKey as PlayerStatsBySlugQueryKey,
-      data: slugPlayerStats,
-    })
-    queryClient.setQueryData(slugQueryKey, applyDungeonUpdates(slugPlayerStats, request.stats))
-  }
-
-  return { previousPlayerStats, previousSlugQueries }
+  const previous = applyDungeonUpdatesToCache(queryClient, request)
+  return { previousPlayerStats: previous.byId?.data, previousSlugQueries: previous.bySlug }
 }
 
 export function rollbackPlayerStatsUpdates(

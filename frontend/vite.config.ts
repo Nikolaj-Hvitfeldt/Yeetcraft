@@ -1,12 +1,30 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 
 const PWA_THEME_COLOR = '#0f0a04'
 const PWA_BACKGROUND_COLOR = '#0f0a04'
 
+/**
+ * Persisted query cache buster: a hash of the files that define what is
+ * persisted (response schemas and query keys). A deploy that changes either
+ * drops caches written by older bundles; other deploys keep the offline cache.
+ */
+function queryCacheSchemaHash(): string {
+  const hash = createHash('sha256')
+  for (const file of ['src/api/schemas.ts', 'src/lib/query-keys.ts']) {
+    hash.update(readFileSync(new URL(file, import.meta.url)))
+  }
+  return hash.digest('hex').slice(0, 16)
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
+  define: {
+    __QUERY_CACHE_SCHEMA_HASH__: JSON.stringify(queryCacheSchemaHash()),
+  },
   plugins: [
     react(),
     VitePWA({

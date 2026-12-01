@@ -1,34 +1,98 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { OUTBOX_STORAGE_KEY } from './storage'
+import { OUTBOX_QUARANTINE_STORAGE_KEY, OUTBOX_STORAGE_KEY } from './storage'
 import {
   __resetWriteOutboxStoreForTests,
   findSetPlayerStatsWrite,
+  getOutboxWrites,
   initWriteOutboxStore,
   removeWriteByDedupeKey,
   resetWriteForManualRetry,
   upsertSetPlayerStatsWrite,
 } from './store'
+import { fingerprintAccessToken } from './auth-scope'
+import type { OutboxSnapshot, SetPlayerStatsWrite } from './types'
 
-const storage = new Map<string, unknown>()
-
-vi.mock('idb-keyval', () => ({
-  get: vi.fn(async (key: string) => storage.get(key)),
-  set: vi.fn(async (key: string, value: unknown) => {
-    storage.set(key, value)
-  }),
-  del: vi.fn(async (key: string) => {
-    storage.delete(key)
-  }),
-}))
+import { failNextIdbGet, idbStorage as storage } from '../../test/idb-keyval-mock'
 
 vi.mock('../../utils/token', () => ({
   getAccessToken: vi.fn(() => 'test-token'),
 }))
 
+function storedWrites(): OutboxSnapshot['writes'] {
+  return (storage.get(OUTBOX_STORAGE_KEY) as OutboxSnapshot).writes
+}
+
+const legacyWrite: SetPlayerStatsWrite = {
+  id: 'w-legacy',
+  type: 'set-player-stats',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  attempts: 0,
+  status: 'pending',
+  // Older builds stored the raw write key here.
+  authScope: 'test-token',
+  dedupeKey: 'set-player-stats:p1:s1',
+  payload: { playerId: 'p1', seasonId: 's1', stats: [{ dungeonId: 'd1', deaths: 1, yeets: 2 }] },
+}
+
 describe('write outbox store', () => {
   beforeEach(() => {
-    storage.clear()
     __resetWriteOutboxStoreForTests()
+  })
+
+  describe('auth scope (Y3-07)', () => {
+    it('stores a fingerprint of the write key, never the key', async () => {
+      await upsertSetPlayerStatsWrite(legacyWrite.payload)
+
+      const [stored] = storedWrites()
+      expect(stored.authScope).toBe(await fingerprintAccessToken('test-token'))
+      expect(stored.authScope).toMatch(/^sha256:[0-9a-f]{64}$/)
+      expect(JSON.stringify(storage.get(OUTBOX_STORAGE_KEY))).not.toContain('test-token')
+    })
+
+    it('replaces a raw key stored by an older build on load', async () => {
+      storage.set(OUTBOX_STORAGE_KEY, { version: 1, writes: [legacyWrite] })
+
+      await initWriteOutboxStore()
+
+      const fingerprint = await fingerprintAccessToken('test-token')
+      expect(getOutboxWrites()[0]?.authScope).toBe(fingerprint)
+      expect(storedWrites()[0]?.authScope).toBe(fingerprint)
+      expect(JSON.stringify(storage.get(OUTBOX_STORAGE_KEY))).not.toContain('test-token')
+    })
+  })
+
+  describe('loading (Y3-09)', () => {
+    it('retries init after a failed read instead of caching the failure', async () => {
+      storage.set(OUTBOX_STORAGE_KEY, { version: 1, writes: [legacyWrite] })
+      failNextIdbGet()
+
+      await expect(initWriteOutboxStore()).rejects.toThrow('IndexedDB read failed')
+      await initWriteOutboxStore()
+
+      expect(getOutboxWrites()).toHaveLength(1)
+    })
+
+    it('keeps an edit queueable after a failed startup read', async () => {
+      failNextIdbGet()
+      await expect(initWriteOutboxStore()).rejects.toThrow()
+
+      const write = await upsertSetPlayerStatsWrite(legacyWrite.payload)
+
+      expect(write?.status).toBe('pending')
+      expect(storedWrites()).toHaveLength(1)
+    })
+
+    it('quarantines malformed stored entries and keeps the valid ones', async () => {
+      const malformed = { ...legacyWrite, id: 'w-bad', dedupeKey: 'x', payload: undefined }
+      storage.set(OUTBOX_STORAGE_KEY, { version: 1, writes: [legacyWrite, malformed] })
+
+      await initWriteOutboxStore()
+
+      expect(getOutboxWrites().map((write) => write.id)).toEqual(['w-legacy'])
+      expect(storedWrites().map((write) => write.id)).toEqual(['w-legacy'])
+      expect(storage.get(OUTBOX_QUARANTINE_STORAGE_KEY)).toEqual([malformed])
+    })
   })
 
   it('persists writes across reload', async () => {
@@ -110,14 +174,10 @@ describe('write outbox store', () => {
     expect(first).not.toBeNull()
     expect(second).not.toBeNull()
 
-    storage.set(OUTBOX_STORAGE_KEY, {
-      version: 1,
-      writes: [
-        { ...first!, status: 'failed', attempts: 5, lastError: 'offline' },
-        { ...second!, status: 'failed', attempts: 5, lastError: 'offline' },
-      ],
-    })
-    __resetWriteOutboxStoreForTests([], { keepInMemory: false })
+    __resetWriteOutboxStoreForTests([
+      { ...first!, status: 'failed', attempts: 5, lastError: 'offline' },
+      { ...second!, status: 'failed', attempts: 5, lastError: 'offline' },
+    ])
     await initWriteOutboxStore()
 
     const didReset = await resetWriteForManualRetry(first!.id)

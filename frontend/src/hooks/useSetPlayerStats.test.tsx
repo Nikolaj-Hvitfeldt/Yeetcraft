@@ -8,20 +8,16 @@ import {
   __resetWriteOutboxStoreForTests,
   findSetPlayerStatsWrite,
   recordSetPlayerStatsConflict,
+  upsertSetPlayerStatsWrite,
 } from '../lib/write-outbox/store'
-import { ApiError, STALE_REVISION_MESSAGE } from '../utils/api-error'
-import { useSetPlayerStats } from './useSetPlayerStats'
+import { __resetOutboxSyncForTests } from '../lib/write-outbox/sync'
+import { ApiError, RESPONSE_SCHEMA_MISMATCH_CODE, STALE_REVISION_MESSAGE } from '../utils/api-error'
+import { useSetPlayerStats, type SetPlayerStatsResult } from './useSetPlayerStats'
 
 const fetchSetStatsBatch = vi.fn()
 
 vi.mock('../api/api', () => ({
   fetchSetStatsBatch: (...args: unknown[]) => fetchSetStatsBatch(...args),
-}))
-
-vi.mock('idb-keyval', () => ({
-  get: vi.fn(async () => undefined),
-  set: vi.fn(async () => undefined),
-  del: vi.fn(async () => undefined),
 }))
 
 vi.mock('../utils/token', () => ({
@@ -81,6 +77,7 @@ describe('useSetPlayerStats revision handling (ADR 002)', () => {
   beforeEach(() => {
     fetchSetStatsBatch.mockReset()
     __resetWriteOutboxStoreForTests()
+    __resetOutboxSyncForTests()
   })
 
   it('keeps a stale online save in the outbox as a conflict and rolls back the cache', async () => {
@@ -166,5 +163,85 @@ describe('useSetPlayerStats revision handling (ADR 002)', () => {
     expect(write?.payload.stats).toEqual([
       { dungeonId: 'd9', deaths: 7, yeets: 7, expectedRevision: 1 },
     ])
+  })
+
+  describe('while an outbox write for the player × season is queued (Y3-04)', () => {
+    it('joins the outbox instead of racing the queued send with the same baseline', async () => {
+      await upsertSetPlayerStatsWrite({
+        playerId: 'p1',
+        seasonId: 's1',
+        stats: [
+          { dungeonId: 'd1', deaths: 5, yeets: 0, expectedRevision: 4 },
+          { dungeonId: 'd9', deaths: 1, yeets: 1, expectedRevision: 2 },
+        ],
+      })
+      fetchSetStatsBatch.mockReturnValue(new Promise(() => undefined))
+      const { queryClient, result } = setup()
+
+      let outcome: SetPlayerStatsResult | undefined
+      await act(async () => {
+        outcome = await result.current.mutateAsync(request)
+      })
+
+      expect(outcome?.kind).toBe('queued')
+      // Every send is the merged outbox write; the edit never goes out alone.
+      for (const [sent] of fetchSetStatsBatch.mock.calls) {
+        expect(sent.stats).toContainEqual({
+          dungeonId: 'd9',
+          deaths: 1,
+          yeets: 1,
+          expectedRevision: 2,
+        })
+      }
+      const write = findSetPlayerStatsWrite('p1', 's1')
+      expect(write?.payload.stats).toContainEqual({
+        dungeonId: 'd1',
+        deaths: 2,
+        yeets: 0,
+        expectedRevision: 4,
+      })
+      expect(cachedDungeon(queryClient)?.deaths).toBe(2)
+    })
+
+    it('still saves directly when the queued write is only awaiting conflict review', async () => {
+      await recordSetPlayerStatsConflict(
+        {
+          playerId: 'p1',
+          seasonId: 's1',
+          stats: [{ dungeonId: 'd9', deaths: 7, yeets: 7, expectedRevision: 1 }],
+        },
+        STALE_REVISION_MESSAGE,
+      )
+      fetchSetStatsBatch.mockResolvedValue([])
+      const { result } = setup()
+
+      let outcome: SetPlayerStatsResult | undefined
+      await act(async () => {
+        outcome = await result.current.mutateAsync(request)
+      })
+
+      expect(outcome?.kind).toBe('saved')
+      expect(fetchSetStatsBatch).toHaveBeenCalledWith(request)
+    })
+  })
+
+  it('treats a 2xx save with an unreadable body as saved, not as an error (Y3-10)', async () => {
+    fetchSetStatsBatch.mockRejectedValue(
+      new ApiError('validation', 'Invalid response from /api/stats/batch', {
+        status: 200,
+        code: RESPONSE_SCHEMA_MISMATCH_CODE,
+      }),
+    )
+    const { queryClient, result } = setup()
+
+    let outcome: SetPlayerStatsResult | undefined
+    await act(async () => {
+      outcome = await result.current.mutateAsync(request)
+    })
+
+    expect(outcome).toEqual({ kind: 'saved', rows: [] })
+    expect(cachedDungeon(queryClient)?.deaths).toBe(2)
+    expect(findSetPlayerStatsWrite('p1', 's1')).toBeUndefined()
+    expect(queryClient.invalidateQueries).toHaveBeenCalled()
   })
 })

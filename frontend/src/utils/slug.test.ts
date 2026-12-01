@@ -6,7 +6,13 @@ import {
   buildSeasonHomePath,
   replaceSeasonSlugInPath,
 } from './routes'
-import { findDungeonBySlug, findPlayerBySlug, findSeasonBySlug, toSlug } from './slug'
+import {
+  findDungeonBySlug,
+  findPlayerBySlug,
+  findSeasonBySlug,
+  toCompactSlug,
+  toSlug,
+} from './slug'
 
 const seasonOneId = '11111111-1111-4111-8111-111111111111'
 const playerOneId = '33333333-3333-4333-8333-333333333333'
@@ -77,5 +83,13 @@ describe('route builders', () => {
     expect(replaceSeasonSlugInPath('/midnight-season-1/player/seb', seasons, nextSeason)).toBe(
       '/midnight-season-2/player/seb',
     )
+  })
+})
+
+describe('toCompactSlug', () => {
+  it('drops slug separators so differently punctuated names match', () => {
+    expect(toCompactSlug('Ara-Kara, City of Echoes')).toBe('arakaracityofechoes')
+    expect(toCompactSlug("  Magisters' Terrace ")).toBe('magistersterrace')
+    expect(toCompactSlug('Magisters Terrace')).toBe(toCompactSlug("Magisters' Terrace"))
   })
 })

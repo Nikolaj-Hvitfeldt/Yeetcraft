@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
 import type { CorrectionResponse, DeathEvent, DeathEventPage } from '../../api/types'
-import { ApiError } from '../../utils/api-error'
+import { ApiError, RESPONSE_SCHEMA_MISMATCH_CODE } from '../../utils/api-error'
 import { queryKeys } from '../query-keys'
 import { __resetOutboxSyncForTests, retryOutboxSync, syncOutbox } from './sync'
 import {
@@ -11,6 +11,7 @@ import {
   upsertCorrectDeathEventWrite,
   type QueueCorrectionInput,
 } from './store'
+import { drainOutboxSync } from '../../test/outbox-sync'
 import { discardConflictedWrite, reapplyConflictedCorrection } from './resolve-conflict'
 import type { CorrectDeathEventWrite } from './types'
 
@@ -19,12 +20,6 @@ const fetchCreateCorrection = vi.fn()
 vi.mock('../../api/api', () => ({
   fetchCreateCorrection: (...args: unknown[]) => fetchCreateCorrection(...args),
   fetchSetStatsBatch: vi.fn(),
-}))
-
-vi.mock('idb-keyval', () => ({
-  get: vi.fn(async () => undefined),
-  set: vi.fn(async () => undefined),
-  del: vi.fn(async () => undefined),
 }))
 
 vi.mock('../../utils/token', () => ({
@@ -176,10 +171,12 @@ describe('death event corrections in the outbox', () => {
 
     fetchCreateCorrection.mockRejectedValueOnce(new ApiError('network', 'Failed to fetch'))
     fetchCreateCorrection.mockResolvedValueOnce(correctionResponse('yeet', 2))
-    await flush(syncOutbox(queryClient))
+    await syncOutbox(queryClient)
     expect(onlyWrite().status).toBe('pending')
+    expect(onlyWrite().nextAttemptAt).toBeGreaterThan(Date.now())
 
-    await flush(syncOutbox(queryClient))
+    // The backoff timer sends it again; no other trigger is needed.
+    await drainOutboxSync()
     expect(fetchCreateCorrection).toHaveBeenCalledTimes(2)
     expect(fetchCreateCorrection.mock.calls[1][1].idempotencyKey).toBe(key)
     expect(getOutboxWrites()).toHaveLength(0)
@@ -295,6 +292,22 @@ describe('death event corrections in the outbox', () => {
     expect(findCorrectDeathEventWrite(EVENT_ID)).toBeUndefined()
   })
 
+  it('settles a correction the server applied but answered unreadably, without replaying it (Y3-10)', async () => {
+    await upsertCorrectDeathEventWrite(queueInput())
+    fetchCreateCorrection.mockRejectedValueOnce(
+      new ApiError('validation', 'Invalid response', {
+        status: 201,
+        code: RESPONSE_SCHEMA_MISMATCH_CODE,
+      }),
+    )
+
+    await flush(syncOutbox(queryClient))
+    await flush(retryOutboxSync(queryClient))
+
+    expect(getOutboxWrites()).toHaveLength(0)
+    expect(fetchCreateCorrection).toHaveBeenCalledTimes(1)
+  })
+
   it('re-bases a write changed while its request was in flight', async () => {
     await upsertCorrectDeathEventWrite(queueInput({ toCategory: 'yeet' }))
     let release: (value: CorrectionResponse) => void = () => {}
@@ -302,8 +315,7 @@ describe('death event corrections in the outbox', () => {
       () => new Promise<CorrectionResponse>((resolve) => (release = resolve)),
     )
     const sync = syncOutbox(queryClient)
-    await vi.advanceTimersByTimeAsync(0)
-    expect(onlyWrite().status).toBe('syncing')
+    await vi.waitFor(() => expect(onlyWrite().status).toBe('syncing'))
 
     await upsertCorrectDeathEventWrite(queueInput({ toCategory: 'ignored' }))
     release(correctionResponse('yeet', 2))

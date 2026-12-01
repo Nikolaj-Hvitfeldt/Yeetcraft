@@ -15,17 +15,12 @@ import {
   resetWriteForManualRetry,
   upsertSetPlayerStatsWrite,
 } from './store'
+import { drainOutboxSync } from '../../test/outbox-sync'
 
 const fetchSetStatsBatch = vi.fn()
 
 vi.mock('../../api/api', () => ({
   fetchSetStatsBatch: (...args: unknown[]) => fetchSetStatsBatch(...args),
-}))
-
-vi.mock('idb-keyval', () => ({
-  get: vi.fn(async () => undefined),
-  set: vi.fn(async () => undefined),
-  del: vi.fn(async () => undefined),
 }))
 
 vi.mock('../../utils/token', () => ({
@@ -111,12 +106,10 @@ describe('outbox sync', () => {
       stats: [{ dungeonId: 'd1', deaths: 1, yeets: 2 }],
     })
 
-    for (let attempt = 0; attempt < MAX_AUTO_SYNC_ATTEMPTS; attempt += 1) {
-      __resetOutboxSyncForTests()
-      const syncPromise = syncOutbox(queryClient)
-      await vi.runAllTimersAsync()
-      await syncPromise
-    }
+    // One sync; each backoff timer then retries until attempts run out.
+    await syncOutbox(queryClient)
+    await drainOutboxSync()
+    expect(fetchSetStatsBatch).toHaveBeenCalledTimes(MAX_AUTO_SYNC_ATTEMPTS)
 
     expect(getOutboxWrites()[0]?.status).toBe('failed')
 
@@ -187,12 +180,10 @@ describe('outbox sync', () => {
 
     await initWriteOutboxStore()
 
-    for (let attempt = 0; attempt < MAX_AUTO_SYNC_ATTEMPTS; attempt += 1) {
-      __resetOutboxSyncForTests()
-      const syncPromise = syncOutbox(queryClient)
-      await vi.runAllTimersAsync()
-      await syncPromise
-    }
+    // One sync; each backoff timer then retries until attempts run out.
+    await syncOutbox(queryClient)
+    await drainOutboxSync()
+    expect(fetchSetStatsBatch).toHaveBeenCalledTimes(MAX_AUTO_SYNC_ATTEMPTS)
 
     expect(getOutboxWrites()[0]?.status).toBe('failed')
     expect(getOutboxWrites()[0]?.attempts).toBe(MAX_AUTO_SYNC_ATTEMPTS)
@@ -218,26 +209,23 @@ describe('outbox sync', () => {
   })
 
   it('keeps legacy unscoped writes pending until write access is available', async () => {
-    __resetWriteOutboxStoreForTests(
-      [
-        {
-          id: 'w1',
-          type: 'set-player-stats',
-          createdAt: '2026-01-01T00:00:00.000Z',
-          updatedAt: '2026-01-01T00:00:00.000Z',
-          attempts: 0,
-          status: 'pending',
-          authScope: null,
-          dedupeKey: 'set-player-stats:p1:s1',
-          payload: {
-            playerId: 'p1',
-            seasonId: 's1',
-            stats: [{ dungeonId: 'd1', deaths: 1, yeets: 2 }],
-          },
+    __resetWriteOutboxStoreForTests([
+      {
+        id: 'w1',
+        type: 'set-player-stats',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        attempts: 0,
+        status: 'pending',
+        authScope: null,
+        dedupeKey: 'set-player-stats:p1:s1',
+        payload: {
+          playerId: 'p1',
+          seasonId: 's1',
+          stats: [{ dungeonId: 'd1', deaths: 1, yeets: 2 }],
         },
-      ],
-      { keepInMemory: true },
-    )
+      },
+    ])
 
     const syncPromise = syncOutbox(queryClient)
     await vi.runAllTimersAsync()
@@ -262,14 +250,9 @@ describe('outbox sync', () => {
     })
 
     const write = getOutboxWrites()[0]!
-    const processPromise = __processWriteForTests(queryClient, write, 1)
+    const processPromise = __processWriteForTests(queryClient, write)
 
-    for (let attempt = 0; attempt < 50; attempt += 1) {
-      if (getOutboxWrites()[0]?.status === 'syncing') break
-      await Promise.resolve()
-    }
-
-    expect(getOutboxWrites()[0]?.status).toBe('syncing')
+    await vi.waitFor(() => expect(getOutboxWrites()[0]?.status).toBe('syncing'))
 
     await upsertSetPlayerStatsWrite({
       playerId: 'p1',
@@ -281,14 +264,12 @@ describe('outbox sync', () => {
     await vi.runAllTimersAsync()
     await processPromise
 
+    // The server applied d1, so only the row added mid-flight stays queued.
     const remainingWrite = getOutboxWrites()[0]
     expect(remainingWrite?.status).toBe('pending')
-    expect(remainingWrite?.type === 'set-player-stats' && remainingWrite.payload.stats).toEqual(
-      expect.arrayContaining([
-        { dungeonId: 'd1', deaths: 1, yeets: 2 },
-        { dungeonId: 'd2', deaths: 3, yeets: 4 },
-      ]),
-    )
+    expect(remainingWrite?.type === 'set-player-stats' && remainingWrite.payload.stats).toEqual([
+      { dungeonId: 'd2', deaths: 3, yeets: 4 },
+    ])
     expect(fetchSetStatsBatch).toHaveBeenCalledTimes(1)
   })
 
@@ -307,13 +288,10 @@ describe('outbox sync', () => {
     expect(first).not.toBeNull()
     expect(second).not.toBeNull()
 
-    __resetWriteOutboxStoreForTests(
-      [
-        { ...first!, status: 'failed', attempts: 5, lastError: 'offline' },
-        { ...second!, status: 'failed', attempts: 5, lastError: 'offline' },
-      ],
-      { keepInMemory: true },
-    )
+    __resetWriteOutboxStoreForTests([
+      { ...first!, status: 'failed', attempts: 5, lastError: 'offline' },
+      { ...second!, status: 'failed', attempts: 5, lastError: 'offline' },
+    ])
 
     fetchSetStatsBatch.mockResolvedValue([])
     expect(await resetWriteForManualRetry(first!.id)).toBe(true)

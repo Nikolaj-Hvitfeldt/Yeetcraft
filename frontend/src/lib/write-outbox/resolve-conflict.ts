@@ -7,6 +7,7 @@ import { invalidateSetPlayerStatsQueries } from './reconcile-queries'
 import { withExpectedRevision } from './merge'
 import {
   findWriteById,
+  refreshOutboxFromStorage,
   removeWriteByDedupeKey,
   requeueConflictedCorrection,
   requeueConflictedWrite,
@@ -77,6 +78,7 @@ export async function reapplyConflictedWrite(
   writeId: string,
   loadFreshPlayerStats: (playerId: string, seasonId: string) => Promise<PlayerStatsResponse>,
 ): Promise<ReapplyConflictResult> {
+  await refreshOutboxFromStorage()
   const write = findWriteById(writeId)
   if (!write || write.status !== 'conflict' || write.type !== 'set-player-stats') {
     return { ok: false, reason: 'not_found' }
@@ -109,6 +111,7 @@ export async function discardConflictedWrite(
   queryClient: QueryClient,
   writeId: string,
 ): Promise<boolean> {
+  await refreshOutboxFromStorage()
   const write = findWriteById(writeId)
   if (!write || write.status !== 'conflict') return false
 
@@ -135,6 +138,7 @@ export async function reapplyConflictedCorrection(
   writeId: string,
   loadFreshEvent: (eventId: string) => Promise<DeathEvent>,
 ): Promise<ReapplyCorrectionResult> {
+  await refreshOutboxFromStorage()
   const write = findWriteById(writeId)
   if (!write || write.status !== 'conflict' || write.type !== 'correct-death-event') {
     return { ok: false, reason: 'not_found' }
