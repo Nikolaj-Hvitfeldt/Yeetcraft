@@ -18,6 +18,10 @@ func CORS(nextHandler http.Handler) http.Handler {
 	allowedOrigins := parseAllowedOrigins(os.Getenv("CORS_ALLOWED_ORIGINS"))
 
 	return http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+		// Every response varies by Origin (allowed, disallowed, or absent), so caches
+		// must never serve a response fetched without Origin to an allowed origin.
+		responseWriter.Header().Add("Vary", "Origin")
+
 		origin := strings.TrimSpace(request.Header.Get("Origin"))
 		if origin != "" {
 			if !isOriginAllowed(origin, allowedOrigins) {
@@ -31,7 +35,6 @@ func CORS(nextHandler http.Handler) http.Handler {
 			}
 
 			responseWriter.Header().Set("Access-Control-Allow-Origin", origin)
-			responseWriter.Header().Set("Vary", "Origin")
 		}
 
 		responseWriter.Header().Set("Access-Control-Allow-Methods", "GET, PATCH, POST, OPTIONS")

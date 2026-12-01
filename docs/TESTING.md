@@ -64,14 +64,14 @@ Set these in your shell before running testdb, integration, or E2E commands **if
 | -------- | ------- |
 | `YEETCRAFT_TEST_MODE` | Must be `1` for testdb and integration tests |
 | `TEST_DATABASE_URL` | PostgreSQL URI for the `_test` database |
-| `API_KEY` | Write token for E2E; must match `E2E_WRITE_TOKEN` |
+| `API_KEY` | Write token for E2E, at least 32 characters (shorter keys return 503); must match `E2E_WRITE_TOKEN` |
 | `E2E_WRITE_TOKEN` | Same value as `API_KEY` for Playwright write tests |
 
 ```powershell
 $env:YEETCRAFT_TEST_MODE = '1'
 $env:TEST_DATABASE_URL = 'postgres://postgres@127.0.0.1:55432/yeetcraft_test?sslmode=disable'
-$env:API_KEY = 'e2e-test-token'
-$env:E2E_WRITE_TOKEN = 'e2e-test-token'
+$env:API_KEY = 'e2e-test-token-not-a-secret-00000000'
+$env:E2E_WRITE_TOKEN = 'e2e-test-token-not-a-secret-00000000'
 ```
 
 ### testdb commands
@@ -130,8 +130,8 @@ Chromium-only smoke tests. The E2E API also gets a synthetic, non-secret `COMPAN
 ```powershell
 # From repository root (Docker testdb already prepared)
 . .\scripts\testdb-env.ps1
-$env:API_KEY = 'e2e-test-token'
-$env:E2E_WRITE_TOKEN = 'e2e-test-token'
+$env:API_KEY = 'e2e-test-token-not-a-secret-00000000'
+$env:E2E_WRITE_TOKEN = 'e2e-test-token-not-a-secret-00000000'
 cd frontend
 npm run test:e2e
 npm run test:e2e:ui
@@ -177,8 +177,8 @@ cd ..
 
 # E2E
 . .\scripts\testdb-env.ps1
-$env:API_KEY = 'e2e-test-token'
-$env:E2E_WRITE_TOKEN = 'e2e-test-token'
+$env:API_KEY = 'e2e-test-token-not-a-secret-00000000'
+$env:E2E_WRITE_TOKEN = 'e2e-test-token-not-a-secret-00000000'
 cd frontend
 npm run test:e2e
 cd ../backend

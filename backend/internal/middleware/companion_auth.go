@@ -58,7 +58,7 @@ func CompanionAPIKey(expectedKey string) func(http.Handler) http.Handler {
 
 // MinCompanionAPIKeyLength is the shortest accepted COMPANION_API_KEY. Generate one
 // with, for example, `openssl rand -hex 32`.
-const MinCompanionAPIKeyLength = 32
+const MinCompanionAPIKeyLength = MinAPIKeyLength
 
 // CompanionAPIKeyUsable reports whether a configured key is long enough to enable
 // companion ingest.

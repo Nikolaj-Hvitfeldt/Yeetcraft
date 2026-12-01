@@ -44,7 +44,7 @@ The Go pool enables simple-protocol mode when a Supabase transaction pooler URL 
 | `DATABASE_URL` | Supabase/Postgres URI (preferred) |
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Alternative connection fields |
 | `DB_SSL_MODE` | PostgreSQL `sslmode` (default: `require`) |
-| `API_KEY` | Required for browser writes (PATCH stats, corrections); empty/missing fails closed (503) |
+| `API_KEY` | Required for browser writes (PATCH stats, corrections) and review routes, at least 32 characters (`openssl rand -hex 32`); empty, missing, or shorter fails closed (503) |
 | `COMPANION_API_KEY` | Companion ingest key, separate from `API_KEY`, at least 32 characters (`openssl rand -hex 32`). Empty, missing, or shorter fails closed with 503 `companion_api_unconfigured` on `POST /api/companion/v1/deaths/batch` only. Leave unset in production until the frontend sends `expectedRevision` |
 | `COMPANION_RATE_LIMIT_PER_MINUTE` | Optional ingest rate per client address (default `30`) |
 | `COMPANION_RATE_LIMIT_BURST` | Optional ingest burst (default `10`) |
