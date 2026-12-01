@@ -131,8 +131,16 @@ func (client *Client) Verify(ctx context.Context) error {
 		return fmt.Errorf("verify season: expected seeded season to be current")
 	}
 
-	if startsAt != nil || endsAt != nil {
-		return fmt.Errorf("verify season: expected null bounds for seeded testdb season")
+	expectedStartsAt, _ := time.Parse(time.RFC3339, SeasonStartsAt)
+	expectedEndsAt, _ := time.Parse(time.RFC3339, SeasonEndsAt)
+	if startsAt == nil || endsAt == nil || !startsAt.Equal(expectedStartsAt) || !endsAt.Equal(expectedEndsAt) {
+		return fmt.Errorf(
+			"verify season: expected bounds [%s, %s), got starts_at=%v ends_at=%v",
+			SeasonStartsAt,
+			SeasonEndsAt,
+			startsAt,
+			endsAt,
+		)
 	}
 
 	for _, player := range seededPlayers {
@@ -213,16 +221,21 @@ func (client *Client) Verify(ctx context.Context) error {
 		}
 	}
 
+	if err := client.verifyLedger(ctx); err != nil {
+		return err
+	}
+
 	for _, baseline := range BaselineStats {
 		var deaths int
 		var yeets int
+		var revision int
 		err := client.pool.QueryRow(ctx, `
-			select deaths, yeets
+			select deaths, yeets, revision
 			from player_dungeon_stats
 			where player_id = $1::uuid
 				and season_id = $2::uuid
 				and dungeon_id = $3::uuid
-		`, baseline.PlayerID, SeasonID, baseline.DungeonID).Scan(&deaths, &yeets)
+		`, baseline.PlayerID, SeasonID, baseline.DungeonID).Scan(&deaths, &yeets, &revision)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf(
@@ -245,6 +258,78 @@ func (client *Client) Verify(ctx context.Context) error {
 				yeets,
 			)
 		}
+
+		if revision != 0 {
+			return fmt.Errorf(
+				"verify stats: player=%s dungeon=%s expected revision 0, got %d",
+				baseline.PlayerID,
+				baseline.DungeonID,
+				revision,
+			)
+		}
+	}
+
+	return nil
+}
+
+// verifyLedger checks the ADR 002 ledger: seeded legacy baseline rows, no manual
+// adjustments or events in the seeded season, and snapshot == derived totals.
+func (client *Client) verifyLedger(ctx context.Context) error {
+	for _, baseline := range BaselineStats {
+		for category, expected := range map[string]int{"death": baseline.Deaths, "yeet": baseline.Yeets} {
+			var amount int
+			err := client.pool.QueryRow(ctx, `
+				select amount
+				from stat_adjustments
+				where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid
+					and category = $4 and reason = 'legacy_import'
+			`, baseline.PlayerID, SeasonID, baseline.DungeonID, category).Scan(&amount)
+			if err != nil {
+				return fmt.Errorf(
+					"verify ledger: legacy %s row player=%s dungeon=%s: %w",
+					category,
+					baseline.PlayerID,
+					baseline.DungeonID,
+					err,
+				)
+			}
+			if amount != expected {
+				return fmt.Errorf(
+					"verify ledger: legacy %s player=%s dungeon=%s expected %d, got %d",
+					category,
+					baseline.PlayerID,
+					baseline.DungeonID,
+					expected,
+					amount,
+				)
+			}
+		}
+	}
+
+	var manualRows int
+	var seasonEvents int
+	var driftedCells int
+	err := client.pool.QueryRow(ctx, `
+		select
+			(select count(*) from stat_adjustments where season_id = $1::uuid and reason = 'manual')::int,
+			(select count(*) from death_events where season_id = $1::uuid)::int,
+			(select count(*) from player_dungeon_stats pds
+				left join player_dungeon_totals totals
+					on totals.player_id = pds.player_id
+					and totals.season_id = pds.season_id
+					and totals.dungeon_id = pds.dungeon_id
+				where pds.deaths <> coalesce(totals.deaths, 0)
+					or pds.yeets <> coalesce(totals.yeets, 0))::int
+	`, SeasonID).Scan(&manualRows, &seasonEvents, &driftedCells)
+	if err != nil {
+		return fmt.Errorf("verify ledger: %w", err)
+	}
+
+	if manualRows != 0 || seasonEvents != 0 {
+		return fmt.Errorf("verify ledger: expected no manual adjustments or events, got %d manual and %d events", manualRows, seasonEvents)
+	}
+	if driftedCells != 0 {
+		return fmt.Errorf("verify ledger: %d player_dungeon_stats snapshot(s) differ from player_dungeon_totals", driftedCells)
 	}
 
 	return nil
@@ -332,8 +417,8 @@ func (client *Client) verifyCharacters(ctx context.Context) error {
 			return fmt.Errorf("verify characters: expected %s to be active", character.Name)
 		}
 
-		if guid != nil {
-			return fmt.Errorf("verify characters: expected null guid for %s", character.Name)
+		if guid == nil || *guid != character.GUID {
+			return fmt.Errorf("verify characters: expected guid %q for %s, got %v", character.GUID, character.Name, guid)
 		}
 	}
 
