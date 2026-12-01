@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { ApiError } from '../utils/api-error'
-import { clearAccessToken } from '../utils/token'
+import { clearAccessTokenIfMatches, isAccessTokenRejected } from '../utils/token'
 import { parseApiResponse, toHttpApiError, throwForFailedResponse } from './api-response'
 
 vi.mock('../utils/token', async () => {
   const actual = await vi.importActual<typeof import('../utils/token')>('../utils/token')
   return {
     ...actual,
-    clearAccessToken: vi.fn(actual.clearAccessToken),
+    clearAccessTokenIfMatches: vi.fn(actual.clearAccessTokenIfMatches),
   }
 })
 
@@ -38,7 +38,32 @@ describe('api-response helpers', () => {
       ),
     ).rejects.toMatchObject({ kind: 'auth' })
 
-    expect(clearAccessToken).toHaveBeenCalled()
+    expect(clearAccessTokenIfMatches).toHaveBeenCalledWith('stored-token')
     expect(localStorage.getItem('yeetcraft_token')).toBeNull()
+    expect(isAccessTokenRejected()).toBe(true)
+  })
+
+  it('keeps a newer stored key when an old key gets a 401', async () => {
+    localStorage.setItem('yeetcraft_token', 'new-token')
+
+    await expect(
+      throwForFailedResponse(
+        new Response(JSON.stringify({ message: 'Unauthorized' }), { status: 401 }),
+        'old-token',
+      ),
+    ).rejects.toMatchObject({ kind: 'auth' })
+
+    expect(localStorage.getItem('yeetcraft_token')).toBe('new-token')
+    expect(isAccessTokenRejected()).toBe(false)
+  })
+
+  it('does not touch the stored key on a 401 sent without a key', async () => {
+    localStorage.setItem('yeetcraft_token', 'stored-token')
+
+    await expect(
+      throwForFailedResponse(new Response('{}', { status: 401 }), null),
+    ).rejects.toMatchObject({ kind: 'auth' })
+
+    expect(localStorage.getItem('yeetcraft_token')).toBe('stored-token')
   })
 })

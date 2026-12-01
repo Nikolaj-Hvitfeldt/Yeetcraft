@@ -3,6 +3,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { createLockManagerMock } from '../../test/navigator-locks-mock'
 import { idbStorage } from '../../test/idb-keyval-mock'
 import { OUTBOX_STORAGE_KEY } from './storage'
+import { OUTBOX_STORE_LOCK_NAME } from './store'
 import type { OutboxSnapshot, PendingWrite, SetPlayerStatsWrite } from './types'
 
 const fetchSetStatsBatch = vi.fn()
@@ -166,5 +167,68 @@ describe('outbox across tabs (Y3-01)', () => {
     ]
     expect(previous).toHaveLength(0)
     expect(next).toHaveLength(1)
+  })
+
+  it("does not give another tab's edit the status of a send that failed before it", async () => {
+    // navigator.locks that lets the test act as another tab at an exact point:
+    // its edit queues for the store lock right behind the first store-lock
+    // request tab A makes after the send failed.
+    const locks = createLockManagerMock()
+    let onNextStoreLock: (() => void) | null = null
+    vi.stubGlobal('navigator', {
+      ...globalThis.navigator,
+      onLine: true,
+      locks: {
+        request: ((name: string, callback: () => Promise<unknown>) => {
+          const run = locks.request(name, callback)
+          if (name === OUTBOX_STORE_LOCK_NAME && onNextStoreLock) {
+            const hook = onNextStoreLock
+            onNextStoreLock = null
+            hook()
+          }
+          return run
+        }) as LockManager['request'],
+      },
+    })
+
+    const tabA = await openTab()
+    const { ApiError } = await import('../../utils/api-error')
+    const queued = await tabA.store.upsertSetPlayerStatsWrite(editX)
+    expect(queued).not.toBeNull()
+
+    const otherTabEdit = { dungeonId: 'd1', deaths: 5, yeets: 0 }
+    let otherTabEdited!: Promise<unknown>
+    fetchSetStatsBatch.mockImplementationOnce(async () => {
+      onNextStoreLock = () => {
+        // Another tab's read-modify-write of the stored outbox (what its
+        // upsert does): a new edit for the same key, back to pending.
+        otherTabEdited = navigator.locks.request(OUTBOX_STORE_LOCK_NAME, async () => {
+          const writes = storedWrites().map((write) =>
+            write.type === 'set-player-stats'
+              ? {
+                  ...write,
+                  version: (write.version ?? 0) + 1,
+                  status: 'pending' as const,
+                  lastError: undefined,
+                  syncLease: undefined,
+                  payload: { ...write.payload, stats: [otherTabEdit] },
+                }
+              : write,
+          )
+          idbStorage.set(OUTBOX_STORAGE_KEY, { version: 1, writes })
+        })
+      }
+      // Not retryable: the sent write would be marked failed.
+      throw new ApiError('validation', 'API error: 400', { status: 400 })
+    })
+
+    await tabA.sync.syncOutbox(tabA.queryClient)
+    await otherTabEdited
+
+    const [stored] = storedWrites() as SetPlayerStatsWrite[]
+    expect(stored?.payload.stats).toEqual([otherTabEdit])
+    expect(stored?.status).toBe('pending')
+    expect(stored?.lastError).toBeUndefined()
+    expect(fetchSetStatsBatch).toHaveBeenCalledTimes(1)
   })
 })

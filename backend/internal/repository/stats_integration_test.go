@@ -158,10 +158,11 @@ func TestSeasonIsolation(t *testing.T) {
 func TestLeaderboardAndAggregateOrdering(t *testing.T) {
 	ctx := setupIntegrationTest(t)
 
-	leaderboard, err := integrationRepo.ListLeaderboard(ctx, testdb.SeasonID)
+	seasonLeaders, err := integrationRepo.GetSeasonLeaders(ctx, testdb.SeasonID)
 	if err != nil {
-		t.Fatalf("ListLeaderboard: %v", err)
+		t.Fatalf("GetSeasonLeaders: %v", err)
 	}
+	leaderboard := seasonLeaders.Leaderboard
 
 	if len(leaderboard) < 4 {
 		t.Fatalf("expected at least 4 leaderboard entries, got %d", len(leaderboard))

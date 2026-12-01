@@ -26,7 +26,7 @@ internal/slug       Display-name slug helpers (mirrored on FE)
 db/schema.sql       Source of truth for tables
 ```
 
-Handlers depend on a `StatsRepository` interface so unit tests can use fakes without Postgres.
+Each handler depends on a small repository interface (`StatsRepository`, `PlayersRepository`, `CorrectionsRepository`, `ReviewRepository`, `CompanionIngestRepository`) so unit tests can use fakes without Postgres.
 
 ## Data model (summary)
 
@@ -104,10 +104,10 @@ and recomputes `clientRunId`/`clientEventId`. The repository claims the
 events, quarantine rows, and refreshed aggregate cells in one transaction.
 Behavior and error codes: [API.md](./API.md#companion-ingest).
 
-Run **one companion installation per tracked character**. The IDs hash the
-instants each PC reads from its own combat log (local clock, millisecond
-precision), so two installations that track the same character produce
-different IDs for the same death and the server counts it twice.
+Run **one companion installation per tracked character**: two installations
+that track the same character produce different IDs for the same death, and
+the server counts it twice. Why:
+[API.md](./API.md#companion-ingest) (operating rule).
 
 ## Auth model
 
@@ -115,7 +115,13 @@ different IDs for the same death and the server counts it twice.
 - **Browser writes and editor reads:** shared secret (`API_KEY`) on `PATCH /api/stats/batch`, `POST /api/death-events/{eventId}/corrections`, and every `/api/death-events` / `/api/review-items` route (reads included: GUIDs and correction audit are editor data)
 - **Companion ingest:** separate `COMPANION_API_KEY` on `POST /api/companion/v1/deaths/batch` only, behind a route rate limit. The keys are not interchangeable
 - **Fail-closed:** missing `API_KEY` or one shorter than 32 characters → 503 on browser writes and review routes; missing `COMPANION_API_KEY` → 503 `companion_api_unconfigured` on ingest only
-- **Frontend unlock:** `?token=` → `localStorage` → `X-API-Key` header
+- **Frontend unlock:** `#token=` link → `localStorage` → `X-API-Key` header
+  - The key rides in the URL **fragment**, which browsers never send to the server, so it stays out of hosting and proxy logs. Legacy `?token=` links are still read during the transition; share only `#token=` links. Both are stripped from the address bar before anything else runs (also when storage is blocked), and `<meta name="referrer" content="strict-origin-when-cross-origin">` keeps cross-site referrers to the origin.
+  - A link key is adopted automatically only when no key is stored or it equals the stored one. A different key shows an in-page prompt ("Use new link" / "Keep current") and warns when queued edits were saved under the current key, so a stray link cannot silently swap keys.
+  - On a 401 the client clears the stored key only if it is the key that request sent, and records the rejection. The Review page and profile then say "This editor link is no longer valid. Ask for a new one." Opening a new valid link clears that state.
+  - Write access follows other tabs through the `storage` event. When `localStorage` is blocked, or saving fails while reading still works (for example Safari private mode or a full quota), the key is kept in memory for the tab.
+  - **Remaining risk: browser history.** Stripping the URL cleans the address bar and the tab's Back/Forward entry, but the browser records the visit before any page script runs. Global history, history sync (for example Chrome Sync) and address-bar suggestions can therefore still hold the full `#token=` URL, including the key. Anyone who can read that browser profile, or a synced device, can recover the key. Open editor links only on your own devices, use a private window on shared ones, and rotate `API_KEY` (then send new links) if a device may be exposed. Removing this risk would need a different unlock design (for example exchanging a one-time code for the key); that is not implemented.
+  - **Noted low risk: router memory.** When a `#token=` link is pasted into a tab already on the same page, the key is captured and stripped from the address bar, but React Router is not told about the `replaceState`, so its in-memory location keeps the old `#token=` hash until the next in-app navigation. No code reads or stores the router hash today. Code that serializes the router location (back-state, analytics, error reports) must not include `location.hash`.
 
 Details: [API.md](./API.md).
 
@@ -132,7 +138,7 @@ Player, dungeon, and season URL slugs are derived from display names in both:
 - `backend/internal/slug`
 - `frontend/src/utils/slug.ts`
 
-There is no dedicated slug column; lookups scan by normalized name (acceptable at friend-group scale).
+Players have a stored, generated, unique `players.slug` column (migration 006) computed with the same rule; `GET /api/players/by-slug/{playerSlug}/stats` looks players up by it, and an integration test checks it against `slug.ToSlug`. Season and dungeon slugs have no column: the frontend matches them against the loaded season and dungeon lists.
 
 ## Offline write path
 
@@ -166,8 +172,11 @@ Companion ingest, canonical death events, website corrections, and the
 adjustment ledger are implemented in the backend (Phase 3; see
 [`contracts/companion/v1/IMPLEMENTATION_MAP.md`](../contracts/companion/v1/IMPLEMENTATION_MAP.md)).
 The frontend sends `expectedRevision` (Phase 4), so companion writes can be
-enabled once migrations 005 and 006 are applied to the hosted database. **Nemesis Boss**
-statistics are not implemented; see [`CHARACTERS_AND_BOSS_NEMESIS.md`](./CHARACTERS_AND_BOSS_NEMESIS.md).
+enabled once migrations 005 and 006 are applied to the hosted database and the
+current backend is deployed
+([deploy order](../backend/db/migrations/README.md)).
+**Nemesis Boss** statistics are not implemented; see
+[`CHARACTERS_AND_BOSS_NEMESIS.md`](./CHARACTERS_AND_BOSS_NEMESIS.md).
 
 ## Website review (Phase 5)
 
@@ -186,7 +195,7 @@ flowchart LR
 - Resolution reuses `prepareIngestState` / `plan` / `writeIngestPlan` from
   ingest, so a held event is accepted under exactly the rules a fresh upload
   would face. Nothing creates players, characters, or dungeons.
-- The `/review` page is editor-only (`?token=` unlock). Reclassification is a
+- The `/review` page is editor-only (`#token=` editor link unlock). Reclassification is a
   `correct-death-event` outbox write ([OFFLINE.md](./OFFLINE.md)). Mapping
   fixes are online-only mutations. Review queries are never persisted.
 - Routes and decisions: [API.md](./API.md#website-review-phase-5).

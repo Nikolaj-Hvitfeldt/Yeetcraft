@@ -73,7 +73,7 @@ export function useCorrectionWrites(): ReadonlyMap<string, CorrectDeathEventWrit
   }, [writes])
 }
 
-export function describeEventLabel(event: DeathEvent): string {
+function describeEventLabel(event: DeathEvent): string {
   return `${event.player.displayName} · ${event.dungeon.shortName ?? event.dungeon.name}`
 }
 

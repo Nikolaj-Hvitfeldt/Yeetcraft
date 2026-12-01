@@ -1,5 +1,5 @@
 import type { DungeonSummary, LeaderboardEntry, PlayerSummary, SeasonSummary } from '../api/types'
-import { dungeonSlug, findSeasonBySlug, playerSlug, seasonSlug, toSlug } from './slug'
+import { dungeonSlug, findSeasonBySlug, playerSlug, seasonSlug } from './slug'
 
 /** Editor-only Review page (Phase 5): recent deaths and held companion uploads. */
 export const REVIEW_PATH = '/review'
@@ -55,6 +55,6 @@ export function replaceSeasonSlugInPath(
   const currentSeason = findSeasonBySlug(seasons, segments[0])
   if (!currentSeason) return buildSeasonHomePath(nextSeason)
 
-  segments[0] = toSlug(nextSeason.name)
+  segments[0] = seasonSlug(nextSeason)
   return `/${segments.join('/')}`
 }

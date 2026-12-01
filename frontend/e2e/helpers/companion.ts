@@ -6,7 +6,7 @@ import { E2E_API_BASE_URL, E2E_COMPANION_API_KEY } from './constants'
 /** Synthetic seeded GUIDs and map ids (backend/db/testdata/seed.sql). */
 export const SEB_GUID = 'Player-9999-00000001'
 export const UNKNOWN_GUID = 'Player-9999-0000FFFF'
-export const ALPHA_MAP_ID = 9001
+const ALPHA_MAP_ID = 9001
 
 /** Contract v1 length-prefixed SHA-256 (CONTRACT.md "Deterministic identifiers"). */
 function lengthPrefixedDigest(...fields: string[]): string {

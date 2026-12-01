@@ -108,24 +108,7 @@ func NewStatsRepository(pool *pgxpool.Pool) StatsRepository {
 	}
 }
 
-func (statsRepository StatsRepository) ListLeaderboard(ctx context.Context, seasonID string) ([]LeaderboardEntry, error) {
-	if statsRepository.pool == nil {
-		return nil, ErrDatabaseNotConfigured
-	}
-
-	season, err := statsRepository.resolveSeason(ctx, seasonID)
-	if err != nil {
-		return nil, err
-	}
-
-	return statsRepository.listLeaderboardForResolvedSeason(ctx, season.ID)
-}
-
-func (statsRepository StatsRepository) listLeaderboardForResolvedSeason(ctx context.Context, resolvedSeasonID string) ([]LeaderboardEntry, error) {
-	if statsRepository.pool == nil {
-		return nil, ErrDatabaseNotConfigured
-	}
-
+func (statsRepository StatsRepository) listLeaderboard(ctx context.Context, seasonID string) ([]LeaderboardEntry, error) {
 	const query = `
 		select
 			players.id::text,
@@ -142,7 +125,7 @@ func (statsRepository StatsRepository) listLeaderboardForResolvedSeason(ctx cont
 		order by total_mistakes desc, total_yeets desc, players.display_name asc
 	`
 
-	rows, err := statsRepository.pool.Query(ctx, query, resolvedSeasonID)
+	rows, err := statsRepository.pool.Query(ctx, query, seasonID)
 	if err != nil {
 		return nil, fmt.Errorf("query leaderboard: %w", err)
 	}
@@ -418,11 +401,7 @@ func (statsRepository StatsRepository) ListDungeonLeaderboard(ctx context.Contex
 	}, nil
 }
 
-func (statsRepository StatsRepository) ListDungeonMistakeLeaders(ctx context.Context, seasonID string) ([]DungeonMistakeLeader, error) {
-	if statsRepository.pool == nil {
-		return nil, ErrDatabaseNotConfigured
-	}
-
+func (statsRepository StatsRepository) listDungeonMistakeLeaders(ctx context.Context, seasonID string) ([]DungeonMistakeLeader, error) {
 	const query = `
 		with ranked as (
 			select

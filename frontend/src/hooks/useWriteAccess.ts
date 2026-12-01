@@ -1,10 +1,32 @@
-import { useEffect, useState } from 'react'
-import { hasWriteAccess, subscribeWriteAccess } from '../utils/token'
+import { useSyncExternalStore } from 'react'
+import {
+  hasPendingLinkToken,
+  hasWriteAccess,
+  isAccessTokenRejected,
+  subscribeWriteAccess,
+} from '../utils/token'
+
+function subscribe(onChange: () => void): () => void {
+  return subscribeWriteAccess(() => onChange())
+}
 
 export function useWriteAccess(): boolean {
-  const [canWrite, setCanWrite] = useState(() => hasWriteAccess())
-
-  useEffect(() => subscribeWriteAccess(setCanWrite), [])
-
-  return canWrite
+  return useSyncExternalStore(subscribe, hasWriteAccess)
 }
+
+/**
+ * True when the API rejected the stored editor key (401) and no new key has
+ * been adopted since.
+ */
+export function useAccessLinkRejected(): boolean {
+  return useSyncExternalStore(subscribe, isAccessTokenRejected)
+}
+
+/**
+ * True while a link with a different key waits for the editor to confirm.
+ */
+export function usePendingLinkToken(): boolean {
+  return useSyncExternalStore(subscribe, hasPendingLinkToken)
+}
+
+export { INVALID_EDITOR_LINK_MESSAGE } from '../utils/api-error'

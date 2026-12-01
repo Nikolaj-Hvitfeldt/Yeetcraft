@@ -137,7 +137,7 @@ diagnostics, and server-side error messages are defined in
 | [`CHECKSUMS.sha256`](./CHECKSUMS.sha256) | Canonical SHA-256 of schemas and examples |
 | [`scripts/validate-wp2.ps1`](./scripts/validate-wp2.ps1) | Pinned request subset (WP2) |
 | [`scripts/validate-wp3.ps1`](./scripts/validate-wp3.ps1) | Pinned request/response/error subset (WP3) |
-| [`../../../docs/API.md`](../../../docs/API.md) | Current implemented web API (not companion ingest) |
+| [`../../../docs/API.md`](../../../docs/API.md) | Implemented web API, including server-side ingest behavior |
 | [`../../../docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md) | System context |
 | [`../../../docs/CHARACTERS_AND_BOSS_NEMESIS.md`](../../../docs/CHARACTERS_AND_BOSS_NEMESIS.md) | Character slice and Nemesis Boss prerequisites |
 | [`../../../docs/adr/README.md`](../../../docs/adr/README.md) | WP4 server ADRs (classification, corrections, adjustment ledger) |

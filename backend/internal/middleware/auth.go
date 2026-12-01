@@ -18,15 +18,15 @@ const (
 	writeNotConfiguredMessage = "Write access is not configured on the server."
 )
 
-// MinAPIKeyLength is the shortest accepted API_KEY (after trimming whitespace). A
-// shorter key is treated as unconfigured and every protected route returns 503, the
-// same rule as COMPANION_API_KEY. Failed attempts are not rate limited, so the key
-// must be long enough that guessing is infeasible. Generate one with, for example,
+// MinAPIKeyLength is the shortest accepted API_KEY or COMPANION_API_KEY (after
+// trimming whitespace). A shorter key is treated as unconfigured and every route it
+// protects returns 503. Failed attempts are not rate limited, so the key must be long
+// enough that guessing is infeasible. Generate one with, for example,
 // `openssl rand -hex 32`.
 const MinAPIKeyLength = 32
 
-// APIKeyUsable reports whether a configured API_KEY is long enough to enable browser
-// writes and editor review routes.
+// APIKeyUsable reports whether a configured API_KEY or COMPANION_API_KEY is long
+// enough to enable the routes it protects.
 func APIKeyUsable(key string) bool {
 	return len(strings.TrimSpace(key)) >= MinAPIKeyLength
 }

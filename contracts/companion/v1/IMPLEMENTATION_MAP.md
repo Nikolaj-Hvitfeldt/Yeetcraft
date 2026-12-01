@@ -1,8 +1,10 @@
 # Companion v1 — Phase 3 implementation file map
 
 > **Status: Phase 3 backend implemented; Phase 5 website review implemented** ([Phase 5](#phase-5-website-review)).
-> Companion writes stay disabled in production until migration 005 is applied
-> to the hosted database (owner rollout step). Per-path status is in the tables below.
+> Hosted rollout is an owner step: migrations 005 and 006, then the current
+> backend (`COMPANION_API_KEY` can be set from here on), then 007 once no old
+> backend serves traffic ([deploy order](../../../backend/db/migrations/README.md)).
+> Per-path status is in the tables below.
 
 | Field | Value |
 | ----- | ----- |
@@ -76,7 +78,7 @@ Phase 3 ingest does **not** teach `Prepare` to iterate `backend/db/migrations/`.
 
 1. Land every table/column Phase 3 tests need in [`backend/db/schema.sql`](../../../backend/db/schema.sql) (fresh-database source of truth) **and** in the next numbered migration after the character slice (hosted/Supabase). Do **not** guess `003`.
 2. Numbered migrations must not be the sole copy of test-required DDL.
-3. Record this in [`docs/TESTING.md`](../../../docs/TESTING.md) when Phase 3 lands. Do not assume testdb equals a migrated hosted database.
+3. Recorded in [`docs/TESTING.md`](../../../docs/TESTING.md). Do not assume testdb equals a migrated hosted database; `TestSchemaSQLMatchesMigrationChain` checks that `schema.sql` equals the migration chain.
 4. Season bounds, `dungeons.challenge_map_id`, ingest/event/quarantine/adjustment/correction columns, and aggregate revision all follow this dual-write rule.
 
 ---
@@ -92,7 +94,9 @@ Phase 3 ingest does **not** teach `Prepare` to iterate `backend/db/migrations/`.
 | `backend/db/schema.sql` | extended (Phase 3) | 3 (after character slice) | Fresh-database DDL: season bounds, `dungeons.challenge_map_id`, ingest/event/quarantine/adjustment/correction tables. Must stay aligned with numbered migrations. |
 | `backend/db/migrations/002_functions_and_security.sql` | existing — do not renumber | pre-Phase 3 | Leave in place. Migration 005 drops its `increment_player_dungeon_stats`. |
 | `backend/db/migrations/004_season_bounds_and_challenge_map_id.sql` | implemented (Phase 3) | 3 | `starts_at`/`ends_at` (non-overlapping) and `challenge_map_id`. |
-| `backend/db/migrations/005_companion_ingest_and_adjustment_ledger.sql` | implemented (Phase 3) | 3 | Aggregate `revision`, `stat_adjustments` + legacy baseline import + parity guard, then **drops** `player_dungeon_stats.deaths/yeets` and `increment_player_dungeon_stats` (not purely additive; owner-approved), `companion_ingest_batches`, `companion_runs`, `death_events`, `death_event_causes`, `companion_review_items`, `death_event_corrections`, `player_dungeon_totals` view (`security_invoker`), RLS on new tables and `characters`. Verified identical to fresh `schema.sql` via `pg_dump --schema-only`. |
+| `backend/db/migrations/005_companion_ingest_and_adjustment_ledger.sql` | implemented (Phase 3) | 3 | Additive: aggregate `revision`, `stat_adjustments` + legacy baseline import + parity guard, `companion_ingest_batches`, `companion_runs`, `death_events`, `death_event_causes`, `companion_review_items`, `death_event_corrections`, `player_dungeon_totals` view (`security_invoker`), RLS on new tables and `characters`, and a temporary bridge trigger that turns the older backend's PATCH writes into `manual` adjustments. Keeps `player_dungeon_stats.deaths/yeets`. |
+| `backend/db/migrations/006_core_rls_player_slug_and_event_feed_index.sql` | implemented (review fixes; not in the original map) | review fixes | Additive and idempotent: RLS on the pre-Phase 3 tables, stored unique `players.slug`, event feed index. |
+| `backend/db/migrations/007_drop_legacy_stat_columns.sql` | implemented (review fixes; not in the original map) | review fixes | **Destructive**: drops `player_dungeon_stats.deaths/yeets`, `increment_player_dungeon_stats`, and the 005 bridge. Applied only after the current backend is live ([deploy order](../../../backend/db/migrations/README.md)). |
 | `backend/db/testdata/seed.sql` | extended (Phase 3) | 3 | Synthetic season bounds, challenge map IDs, character GUIDs (after character slice), ingest/quarantine/adjustment fixtures. No real GUIDs, names, realms, credentials, or URLs. |
 | `backend/db/testdata/reset_stats.sql` | extended (Phase 3) | 3 | Restore derived aggregates, revisions, and replaceable adjustments to the seeded baseline. |
 | `backend/internal/testdb/client.go` | extended (Phase 3) | 3 | `Prepare` / seed / reset / verify. Keep applying `schema.sql` only; do not iterate numbered migrations in Phase 3. |
@@ -133,7 +137,7 @@ Keep handlers thin. Put SQL, joins, aggregation, and transactions in `internal/r
 | `backend/internal/handler/companion_errors.go` | implemented (Phase 3) | 3 | Contract error envelope (`error.code` / `message` / `retryable`) for ingest only. Do not silently replace existing public API errors. |
 | `backend/internal/handler/companion_ingest.go` | implemented (Phase 3) | 3 | `POST /api/companion/v1/deaths/batch`: decode, limits, schema/version checks, call ingest repository, map outcomes. Never reuse `PATCH /api/stats/batch`. UUID check: see [UUID validation](#uuid-validation). |
 | `backend/internal/handler/corrections.go` | implemented (Phase 3) | 3 | Website correction route (not companion wire). Protect with existing `API_KEY` middleware. |
-| `backend/internal/handler/stats.go` | extended (Phase 3) | 3 | Additive `expectedRevision` on PATCH once ADR 002 ships; expose revision on editor reads. |
+| `backend/internal/handler/stats.go` | extended (Phase 3) | 3 | Optional `expectedRevision` on PATCH (ADR 002); revision on editor reads. |
 | `backend/cmd/server/main.go` | extended (Phase 3) | 3 | Wire companion auth + ingest route; keep public GETs and `API_KEY` PATCH. Audit accepted/rejected **batch metadata** without payloads or credentials. |
 
 ### Guarded tests and fixtures
@@ -148,7 +152,7 @@ Keep handlers thin. Put SQL, joins, aggregation, and transactions in `internal/r
 | `backend/internal/repository/stats_integration_test.go` | extended (Phase 3) | 3 | Rollback test moved to the ledger helpers. Adjustment/revision parity lives in the sibling `ledger_integration_test.go` (old-vs-new read parity, manual replace, stale batch, legacy import). |
 | `backend/internal/repository/ingest_integration_test.go` | implemented (Phase 3) | 3 | `-tags=integration`, `YEETCRAFT_TEST_MODE=1`, `TEST_DATABASE_URL`. Atomic batch, replay, `batch_conflict`, `event_id_conflict`, unknown GUID quarantine, unmapped map ID, season `needs_review`, rollback. |
 | `backend/internal/repository/season_resolve_test.go` | implemented (Phase 3) | 3 | Bounds gaps/overlaps, stale hint, out-of-pool dungeon. Unit and/or integration as appropriate. |
-| `backend/internal/repository/migration_integration_test.go` + `backend/db/testdata/pre_005_schema.sql` | implemented (Phase 3; not in the original map) | 3 | Applies the frozen pre-005 schema and the real 005 in a rolled-back scratch schema; covers the destructive drop and the parity guard. |
+| `backend/internal/repository/migration_integration_test.go` + `backend/db/testdata/pre_005_schema.sql` | implemented (Phase 3; not in the original map) | 3 | Applies the frozen pre-005 schema and the real migrations 005–007 in rolled-back scratch schemas: the parity guard, the 005 bridge, 006 idempotency, the 007 drop, and `TestSchemaSQLMatchesMigrationChain` (`schema.sql` equals the chain). |
 | `backend/internal/repository/corrections_integration_test.go` | implemented (Phase 3) | 3 | Correction + aggregate revision in one transaction. |
 | `contracts/companion/v1/examples/` | existing — assert against, do not fork | 3 | Handler tests may load these synthetic examples. They remain the canonical fixtures. |
 
@@ -156,10 +160,10 @@ Keep handlers thin. Put SQL, joins, aggregation, and transactions in `internal/r
 
 | Path | Status | Phase | Role |
 | ---- | ------ | ----- | ---- |
-| `docs/API.md` | extended (Phase 3) | 3 | Document ingest and correction routes only after they exist. Until then, keep current verified `PATCH /api/stats/batch` behavior distinct from this map. |
-| `docs/ARCHITECTURE.md` | extended (Phase 3) | 3 | Companion ingest layer, derived aggregates, separate companion key. Do not describe planned tables as shipping. |
-| `docs/TESTING.md` | extended (Phase 3) | 3 | Record that Phase 3 **keeps schema.sql-only testdb** (decision above) and list any new integration packages. Do not document testdb as applying numbered migrations unless a later task implements that. |
-| `docs/OFFLINE.md` | existing — not Phase 3 backend | enablement (see below) | Browser outbox `stale_revision` handling. |
+| `docs/API.md` | extended (Phase 3) | 3 | Ingest and correction routes, PATCH `expectedRevision`. |
+| `docs/ARCHITECTURE.md` | extended (Phase 3) | 3 | Companion ingest layer, derived aggregates, separate companion key. |
+| `docs/TESTING.md` | extended (Phase 3) | 3 | Phase 3 **keeps schema.sql-only testdb** (decision above); new integration test files. |
+| `docs/OFFLINE.md` | extended (Phase 4) | enablement (see below) | Browser outbox `stale_revision` handling. |
 | `docs/DEVELOPMENT.md` | extended (Phase 3) | 3 | `COMPANION_API_KEY` placeholder in the env table. |
 | `docs/adr/README.md` | existing | 1 (done) | Points here. |
 | `contracts/companion/v1/*` | existing | 1 (frozen) | Do not rewrite protocol in Phase 3 except compatibility amendments. |
@@ -173,11 +177,11 @@ Keep handlers thin. Put SQL, joins, aggregation, and transactions in `internal/r
 | Character-slice Go/SQL/frontend files | Separate Yeetcraft work; blocker, not ingest implementation. See [`docs/CHARACTERS_AND_BOSS_NEMESIS.md`](../../../docs/CHARACTERS_AND_BOSS_NEMESIS.md). |
 | Companion `internal/parser`, SQLite, watcher, uploader | Companion Phase 2 / 4. See sibling `yeetcraft-companion/docs/PHASE_2_FILE_MAP.md`. |
 | Copying this contract into the companion repo as source of truth | Forbidden. Companion records [`CHECKSUMS.sha256`](./CHECKSUMS.sha256) and may generate derived copies in Phase 2 tests. |
-| Frontend revision / outbox (ADR 002 enablement) | Not Phase 3 backend. **Required before companion event writes are enabled** (Phase 4). Existing files to change in that later task: `frontend/src/api/schemas.ts`, `frontend/src/hooks/useStats.ts`, `frontend/src/lib/write-outbox/types.ts`, `frontend/src/lib/write-outbox/sync.ts`, `frontend/src/lib/write-outbox/handlers/set-player-stats.ts`, `docs/OFFLINE.md`. |
-| CI jobs, Wails, addon, real GUIDs/PII | Out of WP5 and out of Phase 3 ingest. |
+| Frontend revision / outbox (ADR 002 enablement) | Not Phase 3 backend. Required before companion event writes are enabled; **done in Phase 4** ([`docs/OFFLINE.md`](../../../docs/OFFLINE.md#revision-protected-edits-adr-002-frontend-side)). |
+| CI jobs, Wails, addon, real GUIDs/PII | Out of WP5 and out of Phase 3 ingest. CI was added later ([`docs/TESTING.md`](../../../docs/TESTING.md#ci)). |
 | Per-installation companion principals | Deferred past the fixed-group MVP (`installationId` is diagnostics only). |
 
-Rollout reminder from the ADRs (not new protocol): frontend `expectedRevision` support lands before enabling companion event writes. Correction route may ship in Phase 3 backend, but **do not enable companion writes** until character slice, season/dungeon columns, ingest, and frontend revision handling are live.
+Rollout reminder from the ADRs (not new protocol): frontend `expectedRevision` support lands before enabling companion event writes. The character slice, season/dungeon columns, ingest, corrections, and frontend revision handling have all shipped; what remains is the hosted migration order linked at the top.
 
 ---
 
@@ -201,11 +205,11 @@ Choices the frozen contract and ADRs left open, made while the owner was unavail
 
 | Topic | Decision |
 | ----- | -------- |
-| Derived read model | `player_dungeon_totals` view (events + `legacy_import` + `manual`) backs every public aggregate read. `player_dungeon_stats` stores only `revision` (its `deaths`/`yeets` columns are dropped by 005), so totals exist in one place. Negative derived totals are refused from the view (`negative_aggregate`). |
+| Derived read model | `player_dungeon_totals` view (events + `legacy_import` + `manual`) backs every public aggregate read. `player_dungeon_stats` stores only `revision` (the application stops using its `deaths`/`yeets` columns after 005; 007 drops them), so totals exist in one place. Negative derived totals are refused from the view (`negative_aggregate`). |
 | Aggregate revision granularity | One bump per cell per ingest batch (not per event), per PATCH row, per correction. A never-written cell reports `0`. |
-| PATCH `expectedRevision` | Optional. Absent = legacy last-writer-wins so the current frontend keeps working. Any stale row rejects the whole batch with 409 `{ error: "stale_revision", message, conflicts[] }`. Making it required is a later change once the frontend ships it. |
-| Manual adjustment rows | PATCH always upserts both `death` and `yeet` manual rows (amount may be 0 or negative). Legacy rows are only inserted, never updated by application code (no DB trigger, because testdb splits SQL on `;` lines). |
-| Legacy import | Migration 005 imports every pre-existing cell as `legacy_import`, verifies derived totals equal the old absolutes (raises otherwise, leaving the columns), then drops the old columns. There is no runtime import path. |
+| PATCH `expectedRevision` | Optional. Absent = legacy last-writer-wins so the current frontend keeps working. Any stale row rejects the whole batch with 409 `{ error: "stale_revision", message, conflicts[] }`. The frontend sends it since Phase 4; making it required is still open. |
+| Manual adjustment rows | PATCH always upserts both `death` and `yeet` manual rows (amount may be 0 or negative). Legacy rows are only inserted, never updated by application code; no trigger enforces that (a check constraint keeps legacy amounts non-negative). |
+| Legacy import | Migration 005 imports every pre-existing cell as `legacy_import` and verifies derived totals equal the old absolutes (raises otherwise, rolling back). It keeps the old columns; 007 drops them. There is no runtime import path. |
 | Event identity storage | `death_events` stores the observed GUID, canonical instant text, `died_at` (floored to µs), `player_id` at accept time (aggregation does not follow later character reassignment), and the `seasonId` hint. |
 | Fingerprints | Batch: SHA-256 of the raw body bytes. Event: SHA-256 over the contract's immutable tuple with the same length-prefixed encoding as the ID recipes (tag `yeetcraft-event-fingerprint-v1`); `seasonId` hint excluded. |
 | Concurrency | Transaction-scoped advisory locks per `clientEventId` (key = first 8 bytes of the digest), taken in sorted order, so concurrent installations uploading the same death accept it once. |
@@ -225,7 +229,7 @@ Choices the frozen contract and ADRs left open, made while the owner was unavail
 ### Left after Phase 3 (status)
 
 - Frontend `expectedRevision` + outbox `stale_revision` handling: **done (Phase 4)**. Making `expectedRevision` required: open.
-- Enabling companion writes in production (`COMPANION_API_KEY`) and running migration 005 on the hosted database: **open (owner rollout step)**. Back up first: 005 drops `player_dungeon_stats.deaths/yeets` after its parity check, and a backend without Phase 3 cannot read the new schema, so deploy the backend and migration together. Phase 5 adds no migration.
+- Enabling companion writes in production (`COMPANION_API_KEY`) and running migrations 005–007 on the hosted database: **open (owner rollout step)**. Back up first, apply 005 and 006 before deploying the current backend and 007 after it is live; the [deploy order](../../../backend/db/migrations/README.md) keeps a working backend at every step. Phase 5 adds no migration.
 - Website read routes and UI for death events, the review queue (`companion_review_items`), and corrections; operator flow to map GUIDs: **done (Phase 5, below)**. Season bounds stay an owner SQL step followed by a re-check.
 - Hosted data setup: real `seasons.starts_at/ends_at`, `dungeons.challenge_map_id`, and `characters.guid` (never committed): open. GUIDs and map ids can now be attached from held uploads on the Review page.
 - Optional: persistent/shared rate limiting if the API runs on more than one instance; Nemesis Boss statistics.
@@ -273,9 +277,10 @@ Phase 1 machine checks: [`VALIDATION.md`](./VALIDATION.md) and
 is included in relative-link resolution. Protocol text in [`CONTRACT.md`](./CONTRACT.md)
 stays frozen.
 
-**Deferred to Phase 2/3 CI (not this package):** GitHub Actions running the
-Validate script; companion `go test` derived-fixture drift; ingest handler
-suites.
+**CI (added after Phase 1):** the Yeetcraft `Contract` job runs the Validate
+script and the checksum check; the `Backend` and `Integration` jobs run the
+ingest handler and repository suites; companion CI checks its derived-fixture
+drift ([`VALIDATION.md`](./VALIDATION.md#ci)).
 
 Do not require Go or npm runtime suites for Validate unless those trees are edited.
 

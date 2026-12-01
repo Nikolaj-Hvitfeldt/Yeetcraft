@@ -17,7 +17,7 @@ help:
 	@echo "  make logs               Follow Postgres logs"
 	@echo "  make prepare            Apply schema.sql + seed (empty DB only)"
 	@echo "  make seed reset verify  testdb CLI helpers"
-	@echo "  make test-integration   go test ./internal/repository -tags=integration"
+	@echo "  make test-integration   go test -tags=integration -p 1 ./... (same as CI)"
 
 up:
 	$(COMPOSE) up -d --wait
@@ -43,5 +43,7 @@ reset:
 verify:
 	cd backend && go run ./cmd/testdb verify
 
+# Same as the CI Integration job: every integration-tagged package, one
+# package at a time because they share one database.
 test-integration: up
-	cd backend && go test ./internal/repository -tags=integration
+	cd backend && go test -tags=integration -p 1 ./...

@@ -40,6 +40,10 @@ export function useSetPlayerStats() {
     scope: {
       id: 'set-player-stats',
     },
+    // TanStack's default ('online') pauses a mutation while offline, so the
+    // save would wait in memory instead of reaching the outbox. Always run it:
+    // offline the request fails with a network error and onError queues it.
+    networkMode: 'always',
     mutationFn: async (request: SetPlayerStatsBatchRequest): Promise<SetPlayerStatsResult> => {
       // A queued or in-flight outbox write for this player × season would race
       // a direct save with the same baseline revision. Join the outbox instead:

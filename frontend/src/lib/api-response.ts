@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { ApiError } from '../utils/api-error'
-import { clearAccessToken } from '../utils/token'
+import { clearAccessTokenIfMatches } from '../utils/token'
 
 export function toHttpApiError(status: number, message: string, code?: string): ApiError {
   if (status === 409) {
@@ -37,8 +37,10 @@ export async function throwForFailedResponse(
   token: string | null,
 ): Promise<never> {
   if (response.status === 401) {
+    // Clear only the key that was rejected: a newer key stored while this
+    // request was in flight must survive the old request's 401.
     if (token) {
-      clearAccessToken()
+      clearAccessTokenIfMatches(token)
     }
     const error = await response.json().catch(() => ({ message: 'Unauthorized' }))
     throw toHttpApiError(
@@ -67,7 +69,7 @@ function asStableCode(value: unknown): string | undefined {
  * envelope `{ error: { code: "code" } }`. Human text such as
  * `"Bad Request"` is not a stable code and is ignored.
  */
-export function extractErrorCode(bodyText: string): string | undefined {
+function extractErrorCode(bodyText: string): string | undefined {
   let body: unknown
   try {
     body = JSON.parse(bodyText)

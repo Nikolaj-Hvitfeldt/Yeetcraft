@@ -30,7 +30,7 @@ async function saveEditAgainstNewerStats(page: Page, request: APIRequestContext)
   const { writeToken } = requireE2EEnvironment()
 
   await page.goto(buildTokenUnlockPath(playerProfilePath(PLAYER_SEB.slug), writeToken))
-  await expect(page).not.toHaveURL(/[?&]token=/)
+  await expect(page).not.toHaveURL(/token=/)
   await expect(page.getByRole('heading', { name: PLAYER_SEB.name, level: 1 })).toBeVisible()
 
   await page.getByRole('button', { name: 'Edit Stats' }).click()
