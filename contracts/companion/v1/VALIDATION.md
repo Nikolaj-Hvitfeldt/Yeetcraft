@@ -1,6 +1,6 @@
 # Companion v1 contract validation (Phase 1 Validate)
 
-> **Status: Draft — reviewed, not implemented**
+> **Status: v1 — reviewed and frozen; implemented in the Yeetcraft backend (Phase 3)**
 
 Machine checks for this directory. They do **not** implement the ingest API.
 
@@ -33,14 +33,18 @@ WP2/WP3 subset scripts remain for incremental checks:
 10. No non-contract banner fields on wire examples.
 11. SHA-256 checksums of canonical schemas and examples in [`CHECKSUMS.sha256`](./CHECKSUMS.sha256).
 
-## Deferred to Phase 2 / Phase 3 CI
+## CI
 
-These are **not** Phase 1 Validate gates:
+- Yeetcraft CI (`.github/workflows/ci.yml`, job **Contract**) runs
+  `validate-contract.ps1` and `sha256sum -c CHECKSUMS.sha256` on every push
+  and pull request to `dev` and `main`.
+- Companion CI checks its derived copies under `testdata/contract/v1/` against
+  this directory's [`CHECKSUMS.sha256`](./CHECKSUMS.sha256) (drift harness).
+- Yeetcraft handler tests (job **Backend**) and repository integration tests
+  (job **Integration**) cover the ingest runtime.
 
-- GitHub Actions / CI workflow that runs `validate-contract.ps1` on every PR.
-- Companion `go test` asserting derived copies under `testdata/contract/v1/` against [`CHECKSUMS.sha256`](./CHECKSUMS.sha256) (drift harness).
-- Yeetcraft handler, repository, or frontend suites for ingest (no runtime yet).
-- Uploading, SQLite, Wails, watchers, migrations.
+Contract files are pinned to LF in `.gitattributes` (`contracts/** text eol=lf`),
+so the recorded digests are the same on every platform.
 
 ## Checksums
 

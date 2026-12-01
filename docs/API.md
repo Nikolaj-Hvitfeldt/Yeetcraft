@@ -361,9 +361,21 @@ only records server behavior and decisions.
 - **Quarantine re-upload:** uploading a quarantined event again re-evaluates it.
   If the GUID/map/season now resolves (for example after an operator set
   `characters.guid`), it is accepted and the review item is marked `resolved`.
-- **Concurrency:** several installations may upload the same deaths at once.
-  Each `clientEventId` is serialized with a transaction-scoped advisory lock, so
-  exactly one upload accepts it and the others get `duplicate`.
+- **Concurrency:** uploads of the same `clientEventId` may race (for example a
+  retry overlapping the original request). Each `clientEventId` is serialized
+  with a transaction-scoped advisory lock, so exactly one upload accepts it and
+  the others get `duplicate`.
+- **Operating rule: one companion installation per tracked character.** Each
+  character GUID must be listed in `YEETCRAFT_TRACKED_GUIDS` on exactly one PC.
+  `clientRunId` and `clientEventId` hash the run-start and death instants that
+  each PC reads from its own combat log, at millisecond precision. Those are
+  local wall-clock times (converted with that PC's `WOW_LOG_TIMEZONE`), so two
+  PCs that saw the same death almost never produce the same IDs: a clock a few
+  milliseconds apart, or a different timezone setting, gives a different
+  `clientRunId` and therefore different `clientEventId`s. The server then
+  accepts both copies and the death is counted twice. The duplicate handling
+  above only covers the same installation (or byte-identical IDs) uploading
+  again; it cannot merge two observers. Track your own characters only.
 - **Failure:** any database error rolls back the batch (nothing stored, not even
   the `batchId`) and returns **503** `ingest_temporarily_unavailable`; retrying
   the same batch is safe.

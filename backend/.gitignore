@@ -3,9 +3,7 @@ bin/
 *.test
 coverage.out
 
-# Environment variables
-.env
-.env.local
+# Environment variables: see the root .gitignore (.env, .env.*, !.env.example)
 
 # Logs
 logs/

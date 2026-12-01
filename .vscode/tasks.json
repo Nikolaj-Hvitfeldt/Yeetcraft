@@ -2,28 +2,24 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "gradle: run",
+      "label": "go: run server",
       "type": "shell",
-      "command": ".\\gradlew.bat",
-      "args": ["run"],
+      "command": "go",
+      "args": ["run", "./cmd/server"],
       "options": {
         "cwd": "${workspaceFolder}/backend"
-      },
-      "group": {
-        "kind": "build",
-        "isDefault": false
       },
       "presentation": {
         "reveal": "always",
         "panel": "new"
       },
-      "problemMatcher": []
+      "problemMatcher": ["$go"]
     },
     {
-      "label": "gradle: build",
+      "label": "go: build",
       "type": "shell",
-      "command": ".\\gradlew.bat",
-      "args": ["build"],
+      "command": "go",
+      "args": ["build", "./..."],
       "options": {
         "cwd": "${workspaceFolder}/backend"
       },
@@ -33,9 +29,27 @@
       },
       "presentation": {
         "reveal": "always",
-        "panel": "new"
+        "panel": "shared"
       },
-      "problemMatcher": []
+      "problemMatcher": ["$go"]
+    },
+    {
+      "label": "go: test",
+      "type": "shell",
+      "command": "go",
+      "args": ["test", "./..."],
+      "options": {
+        "cwd": "${workspaceFolder}/backend"
+      },
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": ["$go"]
     }
   ]
 }

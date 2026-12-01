@@ -200,3 +200,17 @@ npm run test:e2e
 cd ../backend
 go run ./cmd/testdb verify
 ```
+
+## CI
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every push and pull request to `dev` and `main`:
+
+| Job | Runs |
+| --- | ---- |
+| `Backend` | `gofmt`, `go test ./...`, `go vet ./...` |
+| `Integration` | Postgres 16 service container on the runner's loopback (`127.0.0.1:5432/yeetcraft_test`, no password), `go run ./cmd/testdb prepare`, then `go test -tags=integration -p 1 ./...` |
+| `Contract` | Windows runner: `sha256sum --check` on `contracts/companion/v1/CHECKSUMS.sha256`, then `validate-contract.ps1` (schemas, examples, ID recipes, links, checksum list) |
+| `Frontend` | `npm run lint`, `format:check`, `npm test`, `npm run build` |
+| `E2E` | Same Postgres service, `testdb prepare`, Chromium, `npm run test:e2e` with the synthetic `e2e-test-token-not-a-secret-00000000` key; uploads `frontend/test-results/` on failure |
+
+The CI database is a throwaway container with synthetic seed data. No job uses secrets or a hosted database.
