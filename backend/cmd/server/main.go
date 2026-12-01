@@ -40,6 +40,7 @@ func main() {
 	playersHandler := handler.NewPlayersHandler(playersRepository)
 	companionIngestHandler := handler.NewCompanionIngestHandler(ingestRepository)
 	correctionsHandler := handler.NewCorrectionsHandler(correctionsRepository)
+	reviewHandler := handler.NewReviewHandler(repository.NewReviewRepository(databasePool))
 
 	router := chi.NewRouter()
 	router.Use(appmiddleware.RecoverJSON)
@@ -58,6 +59,10 @@ func main() {
 	writeRouter := router.With(appmiddleware.APIKey(appConfig.APIKey))
 	writeRouter.Patch("/api/stats/batch", statsHandler.SetStatsBatch)
 	writeRouter.Post("/api/death-events/{eventId}/corrections", correctionsHandler.Create)
+
+	// Editor-only review routes (Phase 5): reads included, since they expose GUIDs
+	// and correction audit. Same API_KEY as browser writes.
+	handler.RegisterReviewRoutes(writeRouter, reviewHandler)
 
 	// Companion ingest: separate COMPANION_API_KEY (never API_KEY), route-level rate limit.
 	companionRateLimiter := appmiddleware.NewCompanionRateLimiter(
