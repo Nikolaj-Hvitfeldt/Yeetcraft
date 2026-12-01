@@ -1,6 +1,10 @@
 import type { ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useWriteAccess } from '../../hooks/useWriteAccess'
+import {
+  INVALID_EDITOR_LINK_MESSAGE,
+  useAccessLinkRejected,
+  useWriteAccess,
+} from '../../hooks/useWriteAccess'
 import { useReviewQueue } from '../../hooks/useReview'
 import { cn } from '../../utils/cn'
 import { BackButton } from '../ui/BackButton'
@@ -11,10 +15,11 @@ type ReviewTab = 'deaths' | 'held'
 
 /**
  * Editor-only Review page (Phase 5): reclassify uploaded deaths and fix held
- * companion uploads. Unlocked by the shared `?token=` link like every edit.
+ * companion uploads. Unlocked by the shared `#token=` editor link like every edit.
  */
 export function ReviewPage() {
   const canWrite = useWriteAccess()
+  const linkRejected = useAccessLinkRejected()
   const [searchParams, setSearchParams] = useSearchParams()
   const tab: ReviewTab = searchParams.get('tab') === 'held' ? 'held' : 'deaths'
   const openQueue = useReviewQueue('open', { enabled: canWrite })
@@ -45,7 +50,9 @@ export function ReviewPage() {
           role="alert"
           className="rounded-md border border-border-subtle bg-surface-base px-2xl py-4xl text-center text-sm text-text-secondary"
         >
-          Reviewing deaths is for editors. Open the shared editor link on this device to unlock it.
+          {linkRejected
+            ? INVALID_EDITOR_LINK_MESSAGE
+            : 'Reviewing deaths is for editors. Open the shared editor link on this device to unlock it.'}
         </div>
       ) : (
         <>

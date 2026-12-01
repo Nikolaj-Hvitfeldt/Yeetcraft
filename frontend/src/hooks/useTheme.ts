@@ -17,9 +17,29 @@ const DEFAULT_THEME: Theme = 'daytime'
 
 export const ThemeContext = createContext<ThemeContextValue | null>(null)
 
-function getInitialTheme(): Theme {
+/** In-memory choice used when `localStorage` is blocked or throws. */
+let memoryTheme: Theme | null = null
+
+function readStoredTheme(): string | null {
+  try {
+    return globalThis.localStorage.getItem(STORAGE_KEY)
+  } catch {
+    return memoryTheme
+  }
+}
+
+function writeStoredTheme(theme: Theme): void {
+  memoryTheme = theme
+  try {
+    globalThis.localStorage.setItem(STORAGE_KEY, theme)
+  } catch {
+    // Storage blocked or full: the in-memory choice lasts for this tab.
+  }
+}
+
+export function getInitialTheme(): Theme {
   if (typeof window === 'undefined') return DEFAULT_THEME
-  const stored = localStorage.getItem(STORAGE_KEY)
+  const stored = readStoredTheme()
   if (stored === 'daytime' || stored === 'midnight') return stored
   return DEFAULT_THEME
 }
@@ -38,8 +58,15 @@ function applyTheme(theme: Theme) {
   applyThemeBackgroundImage(theme)
 }
 
+// Applied at import so the first paint already has the theme. Guarded so a
+// failure here can never abort startup (main.tsx still strips the editor link
+// and mounts); ThemeProvider applies the theme again on mount.
 if (typeof window !== 'undefined') {
-  applyTheme(getInitialTheme())
+  try {
+    applyTheme(getInitialTheme())
+  } catch {
+    // ThemeProvider retries on mount.
+  }
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
@@ -51,7 +78,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setTheme = useCallback((t: Theme) => {
     setThemeState(t)
-    localStorage.setItem(STORAGE_KEY, t)
+    writeStoredTheme(t)
     applyTheme(t)
   }, [])
 

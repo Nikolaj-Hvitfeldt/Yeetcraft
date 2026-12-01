@@ -27,7 +27,13 @@ export function dungeonDetailPath(dungeonSlug: string): string {
   return `${SEASON_HOME_PATH}/dungeon/${dungeonSlug}`
 }
 
+/** Editor unlock link: the key rides in the fragment, which never reaches the server. */
 export function buildTokenUnlockPath(path: string, token: string): string {
+  return `${path}#token=${encodeURIComponent(token)}`
+}
+
+/** Pre-fragment `?token=` link, still accepted during the transition. */
+export function buildLegacyTokenUnlockPath(path: string, token: string): string {
   const separator = path.includes('?') ? '&' : '?'
   return `${path}${separator}token=${encodeURIComponent(token)}`
 }

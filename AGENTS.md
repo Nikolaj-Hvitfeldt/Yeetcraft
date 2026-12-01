@@ -43,8 +43,8 @@ backend/    Go 1.25 + chi + pgx API
   `PATCH /api/stats/batch`.
 - Missing/empty server `API_KEY` must fail closed with **503** on mutations.
 - Write auth accepts `X-API-Key` or `Authorization: Bearer`.
-- `?token=` is browser unlock UX only; API routes do not accept query-token
-  authentication.
+- The `#token=` editor link (legacy `?token=` still read) is browser unlock UX
+  only; API routes do not accept query-token authentication.
 - The frontend write path is offline-aware and uses the outbox. Do not bypass
   it for browser mutations.
 
