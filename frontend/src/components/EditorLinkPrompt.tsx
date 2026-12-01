@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { usePendingLinkToken } from '../hooks/useWriteAccess'
 import { subscribeOutbox } from '../lib/write-outbox/store'
@@ -13,6 +13,21 @@ export function EditorLinkPrompt() {
   const queryClient = useQueryClient()
   const isPending = usePendingLinkToken()
   const [queuedCount, setQueuedCount] = useState(0)
+  const keepButtonRef = useRef<HTMLButtonElement>(null)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
+
+  // alertdialog: move focus to the safe choice when the prompt opens, and give
+  // it back to where it was when the prompt closes.
+  useEffect(() => {
+    if (!isPending) return
+    returnFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    keepButtonRef.current?.focus()
+    return () => {
+      const previous = returnFocusRef.current
+      if (previous && previous.isConnected) previous.focus()
+    }
+  }, [isPending])
 
   useEffect(() => {
     if (!isPending) return
@@ -57,6 +72,7 @@ export function EditorLinkPrompt() {
           Use new link
         </button>
         <button
+          ref={keepButtonRef}
           type="button"
           onClick={dismissPendingLinkToken}
           className="rounded-[20px] border border-border-subtle px-md py-xs text-xs font-semibold text-text-secondary transition-colors hover:bg-overlay-dark"

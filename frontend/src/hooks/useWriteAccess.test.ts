@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { clearAccessToken, clearAccessTokenIfMatches } from '../utils/token'
+import { clearAccessTokenIfMatches } from '../utils/token'
 import { useAccessLinkRejected, useWriteAccess } from './useWriteAccess'
 
 describe('useWriteAccess', () => {
@@ -12,13 +12,13 @@ describe('useWriteAccess', () => {
     expect(result.current).toBe(true)
   })
 
-  it('updates when write access is cleared', () => {
+  it('updates when a 401 clears the key', () => {
     localStorage.setItem('yeetcraft_token', 'shared-key')
 
     const { result } = renderHook(() => useWriteAccess())
 
     act(() => {
-      clearAccessToken()
+      clearAccessTokenIfMatches('shared-key')
     })
 
     expect(result.current).toBe(false)
@@ -55,12 +55,13 @@ describe('useAccessLinkRejected', () => {
     expect(result.current).toBe(true)
   })
 
-  it('stays false when the key is cleared for another reason', () => {
+  it('stays false when another tab removes the key', () => {
     localStorage.setItem('yeetcraft_token', 'shared-key')
     const { result } = renderHook(() => useAccessLinkRejected())
 
     act(() => {
-      clearAccessToken()
+      localStorage.removeItem('yeetcraft_token')
+      window.dispatchEvent(new StorageEvent('storage', { key: 'yeetcraft_token' }))
     })
 
     expect(result.current).toBe(false)
