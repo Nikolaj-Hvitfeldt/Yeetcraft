@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -15,6 +15,12 @@ import { usePageConnection } from '../../hooks/usePageConnectionState'
 import { useSetPlayerStatsOutboxStatus } from '../../hooks/useWriteOutboxStatus'
 import { hasRecoverableQueryError } from '../../lib/query-defaults'
 import { retryOutboxSync } from '../../lib/write-outbox/sync'
+import {
+  describeQueuedStats,
+  discardConflictedWrite,
+  reapplyConflictedWrite,
+} from '../../lib/write-outbox/resolve-conflict'
+import { fetchFreshPlayerStats } from '../../hooks/useStats'
 import { PageBoundary } from '../layout/PageBoundary'
 import { buildPlayerPath, type PageBackState } from '../../utils/routes'
 import { playerSlug } from '../../utils/slug'
@@ -76,7 +82,39 @@ export function PlayerProfile() {
   })
 
   const outboxStatus = useSetPlayerStatsOutboxStatus(playerStats?.player.id, selectedSeasonId)
-  const pendingSyncStatus = canWrite ? outboxStatus : null
+  const [isResolvingConflict, setIsResolvingConflict] = useState(false)
+  const pendingSyncStatus = useMemo(() => {
+    if (!canWrite || !outboxStatus) return null
+    return {
+      ...outboxStatus,
+      conflictDetails:
+        outboxStatus.status === 'conflict' && playerStats
+          ? describeQueuedStats(outboxStatus.stats, playerStats.dungeons)
+          : undefined,
+    }
+  }, [canWrite, outboxStatus, playerStats])
+
+  async function resolveConflict(resolve: (writeId: string) => Promise<unknown>) {
+    if (pendingSyncStatus?.status !== 'conflict' || isResolvingConflict) return
+    setIsResolvingConflict(true)
+    try {
+      await resolve(pendingSyncStatus.id)
+    } finally {
+      setIsResolvingConflict(false)
+    }
+  }
+
+  function handleConflictReapply() {
+    void resolveConflict((writeId) =>
+      reapplyConflictedWrite(queryClient, writeId, (playerId, seasonId) =>
+        fetchFreshPlayerStats(queryClient, playerId, seasonId),
+      ),
+    )
+  }
+
+  function handleConflictDiscard() {
+    void resolveConflict((writeId) => discardConflictedWrite(queryClient, writeId))
+  }
 
   function handlePendingSyncRetry() {
     if (pendingSyncStatus?.id) {
@@ -242,6 +280,9 @@ export function PlayerProfile() {
             season={playerStats.season}
             pendingSyncStatus={pendingSyncStatus}
             onPendingSyncRetry={handlePendingSyncRetry}
+            onConflictReapply={handleConflictReapply}
+            onConflictDiscard={handleConflictDiscard}
+            isResolvingConflict={isResolvingConflict}
             dungeonBackTo={buildPlayerPath(playerStats.season, playerStats.player)}
             profileBackTo={profileBackTo}
           />

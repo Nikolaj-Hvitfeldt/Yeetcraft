@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, type QueryClient } from '@tanstack/react-query'
 import {
   fetchCurrentSeasonDungeons,
   fetchDungeonLeaderboard,
@@ -7,7 +7,7 @@ import {
   fetchSeasonLeaders,
   fetchSeasons,
 } from '../api/api'
-import { LeaderboardEntry } from '../api/types'
+import type { LeaderboardEntry, PlayerStatsResponse } from '../api/types'
 import { queryKeys } from '../lib/query-keys'
 
 export interface LeaderboardPlayerStats {
@@ -32,21 +32,44 @@ export function useSeasonLeaders(seasonId?: string, options?: QueryEnabledOption
   })
 }
 
-export function usePlayerStats(
-  playerId: string | undefined,
-  seasonId?: string,
-  options?: QueryEnabledOptions,
-) {
-  return useQuery({
+/**
+ * Player stats query (also the editor read). Each dungeon row carries the
+ * optional aggregate `revision` that editors send back as `expectedRevision`.
+ */
+function playerStatsQueryOptions(playerId: string | undefined, seasonId: string | undefined) {
+  return {
     queryKey: queryKeys.playerStats(playerId, seasonId),
     queryFn: () => {
       if (!playerId) throw new Error('Missing player id')
       if (!seasonId) throw new Error('Missing season id')
       return fetchPlayerStats(playerId, seasonId)
     },
+  }
+}
+
+export function usePlayerStats(
+  playerId: string | undefined,
+  seasonId?: string,
+  options?: QueryEnabledOptions,
+) {
+  return useQuery({
+    ...playerStatsQueryOptions(playerId, seasonId),
     enabled: (options?.enabled ?? true) && !!playerId && !!seasonId,
     placeholderData: keepPreviousData,
   })
+}
+
+/**
+ * Always hits the network (ignores cached data) and stores the result in the
+ * player stats query. Used to resolve a `stale_revision` conflict against the
+ * latest totals and revisions.
+ */
+export function fetchFreshPlayerStats(
+  queryClient: QueryClient,
+  playerId: string,
+  seasonId: string,
+): Promise<PlayerStatsResponse> {
+  return queryClient.fetchQuery({ ...playerStatsQueryOptions(playerId, seasonId), staleTime: 0 })
 }
 
 export function usePlayerStatsBySlug(

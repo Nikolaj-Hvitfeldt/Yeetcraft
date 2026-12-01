@@ -35,7 +35,65 @@ Vercel cache headers (`frontend/vercel.json`): long-cache hashed `/assets/*`; `m
 
 ### 4. Write outbox
 
-Pending `PATCH /api/stats/batch` payloads are queued locally and flushed when online. Auth scope is tied to the stored write token. UI surfaces pending/failed sync via `PendingSyncStatus` and `WriteOutboxSyncListener`.
+Pending `PATCH /api/stats/batch` payloads are queued locally and flushed when online. Auth scope is tied to the stored write token. UI surfaces pending/failed/conflict sync via `PendingSyncStatus` and `WriteOutboxSyncListener`.
+
+Write statuses (`frontend/src/lib/write-outbox/types.ts`):
+
+| Status | Meaning | Sent automatically? |
+| ------ | ------- | ------------------- |
+| `pending` / `syncing` | Queued; shown optimistically on cached reads | Yes, with backoff |
+| `failed` | Permanent error or retries exhausted | No. "Retry now" resends the same payload |
+| `conflict` | Server answered `stale_revision` (ADR 002) | **No.** Not by the sync loop, not by "Retry now", not by the global retry |
+
+#### Revision-protected edits (ADR 002, frontend side)
+
+[ADR 002](./adr/002-revision-protected-adjustment-ledger.md) makes stats edits
+compare-and-set. The frontend side is implemented. The backend side ships
+separately. Every field below is **optional**, so the client also works
+against a backend without revision support: no revision on reads means no
+`expectedRevision` on writes.
+
+- **Editor reads.** Each `dungeons[]` row of the player stats responses may
+  carry `revision` (a non-negative integer for the player × season × dungeon
+  cell). `PlayerDungeonStatsSchema` in `frontend/src/api/schemas.ts` parses it.
+- **PATCH.** Each stat row sends `expectedRevision`: the revision cloned into
+  the edit draft when editing started, i.e. what the user saw. A refetch
+  during editing does not move it forward. Response rows may return the new
+  `revision`, which the client writes into cached stats so a quick second edit
+  does not conflict with itself.
+- **Queued merges.** While a queued write is `pending`/`syncing` (and so shown
+  optimistically), a newer edit for the same dungeon keeps the queued row's
+  `expectedRevision`, because the newer edit was made on top of the queued
+  values. A write in `conflict` stays in `conflict` when more edits merge into
+  it.
+- **Stale detection.** A 409 whose body has stable code `stale_revision` is
+  stale. The client reads the code from `error` (string), `code`, or
+  `error.code`. A 409 with no recognizable code is also treated as stale,
+  because that never overwrites data. Any other 409 code is a non-retryable
+  failure.
+- **On stale** (background sync or an online save):
+  1. The payload is kept in the outbox with status `conflict` and is never
+     dropped or resent blindly.
+  2. Optimistic values are rolled back, and player stats, leaders and dungeon
+     queries are invalidated, so the user sees the newer server totals.
+  3. The profile's `PendingSyncStatus` lists the queued totals with two
+     actions:
+     - **Re-apply my edit.** Fetch fresh player stats (network, not cache),
+       keep the user's absolute totals, replace each row's `expectedRevision`
+       with the fresh revision, and queue the write again. If the server moved
+       on again, it returns to `conflict`. If the fetch fails, the write stays
+       in `conflict` with the reason shown.
+     - **Discard my edit.** Remove the write and refetch server totals.
+  4. On other pages, the global connection banner says a saved edit needs
+     review. It offers no retry.
+- **Direct saves.** A successful online save removes only the dungeons it
+  covered from a queued write, so queued edits for other dungeons, including
+  ones in conflict, are not dropped.
+
+Code: `lib/write-outbox/sync.ts` (stale to `conflict`),
+`lib/write-outbox/resolve-conflict.ts` (re-apply / discard),
+`lib/write-outbox/store.ts`, `hooks/useSetPlayerStats.ts`,
+`hooks/usePlayerProfileEdit.ts`.
 
 ## Cold starts
 

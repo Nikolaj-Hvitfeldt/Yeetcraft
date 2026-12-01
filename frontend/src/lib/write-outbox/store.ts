@@ -4,6 +4,7 @@ import { mergeSetPlayerStatsPayload } from './merge'
 import { loadOutboxSnapshot, persistOutboxSnapshot } from './storage'
 import {
   getSetPlayerStatsDedupeKey,
+  OPTIMISTIC_WRITE_STATUSES,
   type PendingWrite,
   type SetPlayerStatsWrite,
   type WriteStatus,
@@ -81,8 +82,36 @@ export async function removeWriteByDedupeKey(dedupeKey: string): Promise<void> {
   await persistCurrentWrites()
 }
 
+export function findWriteById(id: string): PendingWrite | undefined {
+  return writesCache.find((write) => write.id === id)
+}
+
+/**
+ * Queue an edit for automatic sync. If the player × season already has a
+ * write in `conflict`, the edit is merged into it and the write stays in
+ * `conflict`: the user must still resolve it before anything is sent.
+ */
 export async function upsertSetPlayerStatsWrite(
   payload: SetPlayerStatsBatchRequest,
+): Promise<SetPlayerStatsWrite | null> {
+  return upsertSetPlayerStatsWriteWithStatus(payload, { status: 'pending' })
+}
+
+/**
+ * Keep an edit the server rejected with `stale_revision` so the user can
+ * re-apply or discard it. Merges into any write already queued for the same
+ * player × season and marks the whole write as a conflict.
+ */
+export async function recordSetPlayerStatsConflict(
+  payload: SetPlayerStatsBatchRequest,
+  message: string,
+): Promise<SetPlayerStatsWrite | null> {
+  return upsertSetPlayerStatsWriteWithStatus(payload, { status: 'conflict', lastError: message })
+}
+
+async function upsertSetPlayerStatsWriteWithStatus(
+  payload: SetPlayerStatsBatchRequest,
+  next: { status: 'pending' } | { status: 'conflict'; lastError: string },
 ): Promise<SetPlayerStatsWrite | null> {
   await initWriteOutboxStore()
 
@@ -102,7 +131,8 @@ export async function upsertSetPlayerStatsWrite(
       createdAt: now,
       updatedAt: now,
       attempts: 0,
-      status: 'pending',
+      status: next.status,
+      lastError: next.status === 'conflict' ? next.lastError : undefined,
       authScope,
       dedupeKey,
       payload,
@@ -117,18 +147,104 @@ export async function upsertSetPlayerStatsWrite(
     throw new Error(`Unexpected write type for dedupe key ${dedupeKey}`)
   }
 
+  const staysInConflict = existing.status === 'conflict' || next.status === 'conflict'
+
   const updated: SetPlayerStatsWrite = {
     ...existing,
     updatedAt: now,
-    status: 'pending',
-    lastError: undefined,
+    status: staysInConflict ? 'conflict' : 'pending',
+    lastError:
+      next.status === 'conflict'
+        ? next.lastError
+        : existing.status === 'conflict'
+          ? existing.lastError
+          : undefined,
     authScope,
-    payload: mergeSetPlayerStatsPayload(existing.payload, payload),
+    payload: mergeSetPlayerStatsPayload(existing.payload, payload, {
+      preserveQueuedRevision: OPTIMISTIC_WRITE_STATUSES.includes(existing.status),
+    }),
   }
 
   writesCache = writesCache.map((write, index) => (index === existingIndex ? updated : write))
   await persistCurrentWrites()
   return updated
+}
+
+/**
+ * A direct (online) save succeeded for some dungeons. Drop only those rows
+ * from the queued write so queued edits for other dungeons, including rows in
+ * `conflict`, are kept. Removes the write when no rows remain.
+ */
+export async function removeSupersededSetPlayerStatsRows(
+  request: SetPlayerStatsBatchRequest,
+): Promise<void> {
+  await initWriteOutboxStore()
+  const dedupeKey = getSetPlayerStatsDedupeKey(request)
+  const existing = writesCache.find((write) => write.dedupeKey === dedupeKey)
+  if (!existing || existing.type !== 'set-player-stats') return
+  // An in-flight sync settles this write itself. If it later fails, a resend
+  // of an overlapping row carries an outdated expectedRevision and surfaces as
+  // a conflict instead of overwriting the newer save.
+  if (existing.status === 'syncing') return
+
+  const savedDungeonIds = new Set(request.stats.map((row) => row.dungeonId))
+  const remaining = existing.payload.stats.filter((row) => !savedDungeonIds.has(row.dungeonId))
+
+  if (remaining.length === 0) {
+    await removeWriteByDedupeKey(dedupeKey)
+    return
+  }
+
+  if (remaining.length === existing.payload.stats.length) return
+
+  writesCache = writesCache.map((write) =>
+    write.id === existing.id
+      ? {
+          ...existing,
+          updatedAt: new Date().toISOString(),
+          payload: { ...existing.payload, stats: remaining },
+        }
+      : write,
+  )
+  await persistCurrentWrites()
+}
+
+/**
+ * Conscious re-submit of a conflicted write: replace its payload (rebased on
+ * fresh revisions) and queue it again. Returns false unless the write is
+ * still in `conflict`.
+ */
+export async function requeueConflictedWrite(
+  writeId: string,
+  payload: SetPlayerStatsBatchRequest,
+): Promise<boolean> {
+  await initWriteOutboxStore()
+  const target = writesCache.find((write) => write.id === writeId)
+  if (!target || target.status !== 'conflict' || target.type !== 'set-player-stats') return false
+
+  writesCache = writesCache.map((write) =>
+    write.id === writeId
+      ? {
+          ...target,
+          payload,
+          status: 'pending' satisfies WriteStatus,
+          attempts: 0,
+          lastError: undefined,
+          updatedAt: new Date().toISOString(),
+        }
+      : write,
+  )
+  await persistCurrentWrites()
+  return true
+}
+
+export async function removeWriteById(writeId: string): Promise<PendingWrite | undefined> {
+  await initWriteOutboxStore()
+  const target = writesCache.find((write) => write.id === writeId)
+  if (!target) return undefined
+  writesCache = writesCache.filter((write) => write.id !== writeId)
+  await persistCurrentWrites()
+  return target
 }
 
 export async function updateWrite(

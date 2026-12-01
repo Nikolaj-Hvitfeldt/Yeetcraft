@@ -3,7 +3,17 @@ import { SetStatsBatchRequestSchema } from '../../api/schemas'
 
 export type SetPlayerStatsBatchRequest = z.infer<typeof SetStatsBatchRequestSchema>
 
-export type WriteStatus = 'pending' | 'syncing' | 'failed'
+/**
+ * - `pending` / `syncing`: queued and sent automatically.
+ * - `failed`: stopped; a manual retry resends the same payload.
+ * - `conflict`: the server answered `stale_revision` (ADR 002). Never retried
+ *   automatically or by "retry all"; the user must re-apply on fresh stats
+ *   (rebase) or discard.
+ */
+export type WriteStatus = 'pending' | 'syncing' | 'failed' | 'conflict'
+
+/** Statuses whose payload is overlaid on cached reads as optimistic data. */
+export const OPTIMISTIC_WRITE_STATUSES: readonly WriteStatus[] = ['pending', 'syncing']
 
 export type WriteType = 'set-player-stats'
 

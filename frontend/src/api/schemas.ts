@@ -63,11 +63,19 @@ export const PlayerDungeonSummarySchema = z.object({
   totalMistakes: z.number().optional().default(0),
 })
 
+/**
+ * Aggregate revision for one player × season × dungeon cell (ADR 002).
+ * Optional on reads and writes so the client keeps working against a backend
+ * that has not shipped revision support yet.
+ */
+export const AggregateRevisionSchema = z.number().int().min(0)
+
 export const PlayerDungeonStatsSchema = z.object({
   dungeon: PlayerDungeonSummarySchema,
   deaths: z.number(),
   yeets: z.number(),
   totalMistakes: z.number(),
+  revision: AggregateRevisionSchema.optional(),
 })
 
 export const PlayerStatsResponseSchema = z.object({
@@ -86,12 +94,15 @@ export const StatRowSchema = z.object({
   deaths: z.number(),
   yeets: z.number(),
   totalMistakes: z.number(),
+  revision: AggregateRevisionSchema.optional(),
 })
 
 export const SetStatsBatchDungeonUpdateSchema = z.object({
   dungeonId: z.string(),
   deaths: z.number().int().min(0),
   yeets: z.number().int().min(0),
+  /** Revision this edit was based on; omitted when the read exposed none. */
+  expectedRevision: AggregateRevisionSchema.optional(),
 })
 
 export const SetStatsBatchRequestSchema = z.object({

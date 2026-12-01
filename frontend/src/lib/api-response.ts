@@ -2,7 +2,11 @@ import { z } from 'zod'
 import { ApiError } from '../utils/api-error'
 import { clearAccessToken } from '../utils/token'
 
-export function toHttpApiError(status: number, message: string): ApiError {
+export function toHttpApiError(status: number, message: string, code?: string): ApiError {
+  if (status === 409) {
+    return new ApiError('conflict', message, { status, code })
+  }
+
   if (status === 401) {
     return new ApiError('auth', message, { status })
   }
@@ -42,7 +46,42 @@ export async function throwForFailedResponse(
   }
 
   const errorText = await response.text().catch(() => response.statusText)
-  throw toHttpApiError(response.status, `API error: ${response.status} ${errorText}`)
+  throw toHttpApiError(
+    response.status,
+    `API error: ${response.status} ${errorText}`,
+    extractErrorCode(errorText),
+  )
+}
+
+const STABLE_CODE_PATTERN = /^[a-z][a-z0-9_]*$/
+
+function asStableCode(value: unknown): string | undefined {
+  return typeof value === 'string' && STABLE_CODE_PATTERN.test(value) ? value : undefined
+}
+
+/**
+ * Reads a stable machine code from an error body. Accepts `{ error: "code" }`
+ * (existing Go `WriteError` helper), `{ code: "code" }`, and the companion
+ * envelope `{ error: { code: "code" } }`. Human text such as
+ * `"Bad Request"` is not a stable code and is ignored.
+ */
+export function extractErrorCode(bodyText: string): string | undefined {
+  let body: unknown
+  try {
+    body = JSON.parse(bodyText)
+  } catch {
+    return undefined
+  }
+
+  if (!body || typeof body !== 'object') return undefined
+  const record = body as Record<string, unknown>
+
+  const nested =
+    record.error && typeof record.error === 'object'
+      ? asStableCode((record.error as Record<string, unknown>).code)
+      : undefined
+
+  return nested ?? asStableCode(record.code) ?? asStableCode(record.error)
 }
 
 export function parseApiResponse<T>(json: unknown, schema: z.ZodType<T>, endpoint: string): T {

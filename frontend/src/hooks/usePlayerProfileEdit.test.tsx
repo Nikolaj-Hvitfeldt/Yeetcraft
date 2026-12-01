@@ -292,3 +292,89 @@ describe('usePlayerProfileEdit', () => {
     expect(result.current.toastMessage).toBeNull()
   })
 })
+
+describe('usePlayerProfileEdit revision handling (ADR 002)', () => {
+  const revisionedStats: PlayerStatsResponse = {
+    ...playerStats,
+    dungeons: playerStats.dungeons.map((row) => ({ ...row, revision: 4 })),
+  }
+
+  beforeEach(() => {
+    mutateAsync.mockReset()
+  })
+
+  it('sends the revision the draft was based on as expectedRevision', async () => {
+    mutateAsync.mockResolvedValue([])
+    const { result, rerender } = renderHook(
+      (stats: PlayerStatsResponse) =>
+        usePlayerProfileEdit({ ...defaultOptions, playerStats: stats }),
+      { initialProps: revisionedStats },
+    )
+
+    act(() => {
+      result.current.handleEnterEdit()
+    })
+
+    // A background refetch moves the live revision forward mid-edit; the
+    // edit must still claim the revision the user actually saw.
+    rerender({
+      ...revisionedStats,
+      dungeons: revisionedStats.dungeons.map((row) => ({ ...row, revision: 5 })),
+    })
+
+    act(() => {
+      result.current.handleAdjustDraft('d1', 'deaths', 1)
+    })
+
+    await act(async () => {
+      await result.current.handleDoneEdit()
+    })
+
+    expect(mutateAsync).toHaveBeenCalledWith({
+      playerId: 'p1',
+      seasonId: 's1',
+      stats: [{ dungeonId: 'd1', deaths: 2, yeets: 2, expectedRevision: 4 }],
+    })
+  })
+
+  it('omits expectedRevision when the read exposed no revision', async () => {
+    mutateAsync.mockResolvedValue([])
+    const { result } = renderHook(() => usePlayerProfileEdit(defaultOptions))
+
+    act(() => {
+      result.current.handleEnterEdit()
+    })
+    act(() => {
+      result.current.handleAdjustDraft('d1', 'deaths', 1)
+    })
+    await act(async () => {
+      await result.current.handleDoneEdit()
+    })
+
+    const [request] = mutateAsync.mock.calls[0] ?? []
+    expect(request.stats[0]).not.toHaveProperty('expectedRevision')
+  })
+
+  it('leaves edit mode without a toast when the save is stale (conflict is in the outbox)', async () => {
+    mutateAsync.mockRejectedValue(
+      new ApiError('conflict', 'API error: 409', { status: 409, code: 'stale_revision' }),
+    )
+    const { result } = renderHook(() =>
+      usePlayerProfileEdit({ ...defaultOptions, playerStats: revisionedStats }),
+    )
+
+    act(() => {
+      result.current.handleEnterEdit()
+    })
+    act(() => {
+      result.current.handleAdjustDraft('d1', 'deaths', 1)
+    })
+    await act(async () => {
+      await result.current.handleDoneEdit()
+    })
+
+    expect(result.current.isEditing).toBe(false)
+    expect(result.current.breakdownMode).toBe('browse')
+    expect(result.current.toastMessage).toBeNull()
+  })
+})

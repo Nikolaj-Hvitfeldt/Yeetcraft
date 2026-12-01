@@ -1,5 +1,10 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { getUserFacingErrorMessage, isRetryableError } from '../../utils/api-error'
+import {
+  getUserFacingErrorMessage,
+  isRetryableError,
+  isStaleRevisionError,
+} from '../../utils/api-error'
+import { applyStatRowRevisionsToCache } from '../player-stats-cache'
 import { getAccessToken } from '../../utils/token'
 import { writeHandlers } from './handlers'
 import { invalidateSetPlayerStatsQueries } from './reconcile-queries'
@@ -76,6 +81,11 @@ function shouldAttemptWrite(write: PendingWrite): WriteAttemptEligibility {
     return { attempt: false }
   }
 
+  // ADR 002: never blindly resend a payload the server already called stale.
+  if (write.status === 'conflict') {
+    return { attempt: false }
+  }
+
   if (write.attempts >= MAX_AUTO_SYNC_ATTEMPTS) {
     return { attempt: false, reason: 'Automatic sync attempts exhausted. Retry manually.' }
   }
@@ -124,7 +134,7 @@ async function processWrite(
 
   try {
     const handler = writeHandlers[write.type]
-    await handler(write)
+    const savedRows = await handler(write)
 
     if (generation !== syncGeneration) {
       await releaseStaleSyncingWrite(write, syncedUpdatedAt)
@@ -143,6 +153,7 @@ async function processWrite(
 
     await removeWriteByDedupeKey(write.dedupeKey)
     if (write.type === 'set-player-stats') {
+      applyStatRowRevisionsToCache(queryClient, write.payload, savedRows)
       await invalidateSetPlayerStatsQueries(queryClient, write.payload)
     }
   } catch (error) {
@@ -161,6 +172,20 @@ async function processWrite(
 
     const message = getUserFacingErrorMessage(error)
     const nextAttempts = write.attempts + 1
+
+    if (isStaleRevisionError(error)) {
+      // Keep the payload for review; drop the optimistic overlay by
+      // refetching so the user sees the newer server totals.
+      await updateWrite(write.id, {
+        status: 'conflict',
+        attempts: nextAttempts,
+        lastError: message,
+      })
+      if (write.type === 'set-player-stats') {
+        await invalidateSetPlayerStatsQueries(queryClient, write.payload)
+      }
+      return
+    }
 
     if (!isRetryableError(error)) {
       await updateWrite(write.id, {

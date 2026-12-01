@@ -3,12 +3,12 @@ import type { PlayerStatsResponse } from '../../api/types'
 import { applyDungeonUpdates } from '../player-stats-cache'
 import { queryKeys } from '../query-keys'
 import { getOutboxWrites } from './store'
+import { OPTIMISTIC_WRITE_STATUSES } from './types'
 
 export function applyPendingStatsWritesToQueryCache(queryClient: QueryClient): void {
   const pendingWrites = getOutboxWrites().filter(
     (write) =>
-      write.type === 'set-player-stats' &&
-      (write.status === 'pending' || write.status === 'syncing'),
+      write.type === 'set-player-stats' && OPTIMISTIC_WRITE_STATUSES.includes(write.status),
   )
 
   for (const write of pendingWrites) {

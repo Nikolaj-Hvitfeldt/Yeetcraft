@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import type { PlayerStatsResponse } from '../api/types'
+import type { PlayerStatsResponse, StatRow } from '../api/types'
 import type { SetPlayerStatsBatchRequest } from './write-outbox/types'
 import { queryKeys } from './query-keys'
 
@@ -30,6 +30,61 @@ export function applyDungeonUpdates(
     totalDeaths,
     totalYeets,
     totalMistakes: totalDeaths + totalYeets,
+  }
+}
+
+function applyRevisions(
+  playerStats: PlayerStatsResponse,
+  revisionsByDungeonId: ReadonlyMap<string, number>,
+): PlayerStatsResponse {
+  return {
+    ...playerStats,
+    dungeons: playerStats.dungeons.map((row) => {
+      const revision = revisionsByDungeonId.get(row.dungeon.id)
+      return revision === undefined ? row : { ...row, revision }
+    }),
+  }
+}
+
+/**
+ * Write revisions returned by a successful PATCH into cached player stats, so
+ * an edit made before the follow-up refetch lands is not based on the old
+ * revision (which would come back as `stale_revision`).
+ */
+export function applyStatRowRevisionsToCache(
+  queryClient: QueryClient,
+  request: Pick<SetPlayerStatsBatchRequest, 'playerId' | 'seasonId'>,
+  rows: readonly StatRow[],
+): void {
+  const revisionsByDungeonId = new Map<string, number>()
+  for (const row of rows) {
+    if (
+      row.revision !== undefined &&
+      row.playerId === request.playerId &&
+      row.seasonId === request.seasonId
+    ) {
+      revisionsByDungeonId.set(row.dungeonId, row.revision)
+    }
+  }
+  if (revisionsByDungeonId.size === 0) return
+
+  const queryKey = queryKeys.playerStats(request.playerId, request.seasonId)
+  const cached = queryClient.getQueryData<PlayerStatsResponse>(queryKey)
+  if (cached) {
+    queryClient.setQueryData(queryKey, applyRevisions(cached, revisionsByDungeonId))
+  }
+
+  for (const [slugQueryKey, slugPlayerStats] of queryClient.getQueriesData<PlayerStatsResponse>({
+    queryKey: queryKeys.playerStatsBySlugRoot(),
+  })) {
+    if (
+      !slugPlayerStats ||
+      slugPlayerStats.player.id !== request.playerId ||
+      slugPlayerStats.season.id !== request.seasonId
+    ) {
+      continue
+    }
+    queryClient.setQueryData(slugQueryKey, applyRevisions(slugPlayerStats, revisionsByDungeonId))
   }
 }
 

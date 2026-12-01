@@ -1,0 +1,136 @@
+import { act, renderHook } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { PlayerStatsResponse } from '../api/types'
+import { queryKeys } from '../lib/query-keys'
+import {
+  __resetWriteOutboxStoreForTests,
+  findSetPlayerStatsWrite,
+  recordSetPlayerStatsConflict,
+} from '../lib/write-outbox/store'
+import { ApiError, STALE_REVISION_MESSAGE } from '../utils/api-error'
+import { useSetPlayerStats } from './useSetPlayerStats'
+
+const fetchSetStatsBatch = vi.fn()
+
+vi.mock('../api/api', () => ({
+  fetchSetStatsBatch: (...args: unknown[]) => fetchSetStatsBatch(...args),
+}))
+
+vi.mock('idb-keyval', () => ({
+  get: vi.fn(async () => undefined),
+  set: vi.fn(async () => undefined),
+  del: vi.fn(async () => undefined),
+}))
+
+vi.mock('../utils/token', () => ({
+  getAccessToken: vi.fn(() => 'test-token'),
+}))
+
+const cachedStats: PlayerStatsResponse = {
+  player: { id: 'p1', displayName: 'Alpha', avatarUrl: null },
+  season: { id: 's1', name: 'Season 1', expansion: null, isCurrent: true },
+  totalDeaths: 1,
+  totalYeets: 0,
+  totalMistakes: 1,
+  dungeons: [
+    {
+      dungeon: {
+        id: 'd1',
+        name: 'Dungeon 1',
+        shortName: null,
+        displayOrder: 1,
+        totalDeaths: 1,
+        totalYeets: 0,
+        totalMistakes: 1,
+      },
+      deaths: 1,
+      yeets: 0,
+      totalMistakes: 1,
+      revision: 4,
+    },
+  ],
+}
+
+const request = {
+  playerId: 'p1',
+  seasonId: 's1',
+  stats: [{ dungeonId: 'd1', deaths: 2, yeets: 0, expectedRevision: 4 }],
+}
+
+function setup() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
+  })
+  queryClient.setQueryData(queryKeys.playerStats('p1', 's1'), cachedStats)
+  vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue()
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  )
+  const { result } = renderHook(() => useSetPlayerStats(), { wrapper })
+  return { queryClient, result }
+}
+
+function cachedDungeon(queryClient: QueryClient) {
+  return queryClient.getQueryData<PlayerStatsResponse>(queryKeys.playerStats('p1', 's1'))
+    ?.dungeons[0]
+}
+
+describe('useSetPlayerStats revision handling (ADR 002)', () => {
+  beforeEach(() => {
+    fetchSetStatsBatch.mockReset()
+    __resetWriteOutboxStoreForTests()
+  })
+
+  it('keeps a stale online save in the outbox as a conflict and rolls back the cache', async () => {
+    fetchSetStatsBatch.mockRejectedValue(
+      new ApiError('conflict', 'API error: 409', { status: 409, code: 'stale_revision' }),
+    )
+    const { queryClient, result } = setup()
+
+    await act(async () => {
+      await result.current.mutateAsync(request).catch(() => undefined)
+    })
+
+    const write = findSetPlayerStatsWrite('p1', 's1')
+    expect(write?.status).toBe('conflict')
+    expect(write?.payload).toEqual(request)
+    expect(write?.lastError).toBe(STALE_REVISION_MESSAGE)
+    expect(cachedDungeon(queryClient)?.deaths).toBe(1)
+  })
+
+  it('stores returned revisions and keeps unrelated conflicted rows after a direct save', async () => {
+    await recordSetPlayerStatsConflict(
+      {
+        playerId: 'p1',
+        seasonId: 's1',
+        stats: [{ dungeonId: 'd9', deaths: 7, yeets: 7, expectedRevision: 1 }],
+      },
+      STALE_REVISION_MESSAGE,
+    )
+    fetchSetStatsBatch.mockResolvedValue([
+      {
+        playerId: 'p1',
+        seasonId: 's1',
+        dungeonId: 'd1',
+        deaths: 2,
+        yeets: 0,
+        totalMistakes: 2,
+        revision: 5,
+      },
+    ])
+    const { queryClient, result } = setup()
+
+    await act(async () => {
+      await result.current.mutateAsync(request)
+    })
+
+    expect(cachedDungeon(queryClient)?.revision).toBe(5)
+    const write = findSetPlayerStatsWrite('p1', 's1')
+    expect(write?.status).toBe('conflict')
+    expect(write?.payload.stats).toEqual([
+      { dungeonId: 'd9', deaths: 7, yeets: 7, expectedRevision: 1 },
+    ])
+  })
+})

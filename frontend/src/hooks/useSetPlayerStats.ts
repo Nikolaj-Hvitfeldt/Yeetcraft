@@ -3,16 +3,21 @@ import { fetchSetStatsBatch } from '../api/api'
 import type { StatRow } from '../api/types'
 import {
   applyPlayerStatsUpdatesToCache,
+  applyStatRowRevisionsToCache,
   rollbackPlayerStatsUpdates,
 } from '../lib/player-stats-cache'
 import { invalidateSetPlayerStatsQueries } from '../lib/write-outbox/reconcile-queries'
 import { enqueueSetPlayerStatsWrite } from '../lib/write-outbox/enqueue'
-import { removeWriteByDedupeKey } from '../lib/write-outbox/store'
 import {
-  getSetPlayerStatsDedupeKey,
-  type SetPlayerStatsBatchRequest,
-} from '../lib/write-outbox/types'
-import { isRetryableError } from '../utils/api-error'
+  recordSetPlayerStatsConflict,
+  removeSupersededSetPlayerStatsRows,
+} from '../lib/write-outbox/store'
+import { type SetPlayerStatsBatchRequest } from '../lib/write-outbox/types'
+import {
+  getUserFacingErrorMessage,
+  isRetryableError,
+  isStaleRevisionError,
+} from '../utils/api-error'
 
 export type { SetPlayerStatsBatchRequest }
 
@@ -29,8 +34,9 @@ export function useSetPlayerStats() {
     onMutate: async (request) => {
       return applyPlayerStatsUpdatesToCache(queryClient, request)
     },
-    onSuccess: async (_data, request) => {
-      await removeWriteByDedupeKey(getSetPlayerStatsDedupeKey(request))
+    onSuccess: async (data, request) => {
+      applyStatRowRevisionsToCache(queryClient, request, data)
+      await removeSupersededSetPlayerStatsRows(request)
     },
     onError: async (error, request, context) => {
       if (isRetryableError(error)) {
@@ -40,6 +46,13 @@ export function useSetPlayerStats() {
 
       if (context) {
         rollbackPlayerStatsUpdates(queryClient, request, context)
+      }
+
+      if (isStaleRevisionError(error)) {
+        // Keep the edit for review in the outbox instead of dropping it, and
+        // refetch so the user sees the newer server totals.
+        await recordSetPlayerStatsConflict(request, getUserFacingErrorMessage(error))
+        await invalidateSetPlayerStatsQueries(queryClient, request)
       }
     },
     onSettled: async (data, error, request) => {

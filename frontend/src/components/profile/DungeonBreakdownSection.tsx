@@ -1,4 +1,5 @@
 import type { DungeonStats, SeasonSummary } from '../../api/types'
+import type { WriteStatus } from '../../lib/write-outbox/types'
 import { PendingSyncStatus } from '../PendingSyncStatus'
 import { DungeonTableRow } from './DungeonTableRow'
 import { TableHeader } from '../ui/TableHeader'
@@ -46,6 +47,9 @@ export function DungeonBreakdownSection({
   canEdit = false,
   pendingSyncStatus,
   onPendingSyncRetry,
+  onConflictReapply,
+  onConflictDiscard,
+  isResolvingConflict = false,
 }: DungeonBreakdownSectionProps) {
   return (
     <section className="overflow-hidden rounded-3xl border border-accent-secondary bg-surface-section p-2xl">
@@ -105,6 +109,10 @@ export function DungeonBreakdownSection({
             status={pendingSyncStatus.status}
             lastError={pendingSyncStatus.lastError}
             onRetry={pendingSyncStatus.status === 'failed' ? onPendingSyncRetry : undefined}
+            conflictDetails={pendingSyncStatus.conflictDetails}
+            onReapply={onConflictReapply}
+            onDiscard={onConflictDiscard}
+            isResolving={isResolvingConflict}
           />
         ) : null}
       </div>
@@ -155,8 +163,12 @@ interface DungeonBreakdownSectionProps {
   profileBackTo?: string
   canEdit?: boolean
   pendingSyncStatus?: {
-    status: 'pending' | 'syncing' | 'failed'
+    status: WriteStatus
     lastError?: string
+    conflictDetails?: readonly string[]
   } | null
   onPendingSyncRetry?: () => void
+  onConflictReapply?: () => void
+  onConflictDiscard?: () => void
+  isResolvingConflict?: boolean
 }
