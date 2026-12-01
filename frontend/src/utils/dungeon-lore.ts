@@ -1,9 +1,5 @@
 import type { DungeonSummary } from '../api/types'
-import { toSlug } from './slug'
-
-function normalizeDungeonName(input: string): string {
-  return toSlug(input).replace(/-/g, '')
-}
+import { toCompactSlug } from './slug'
 
 // Brief lore blurbs sourced from warcraft.wiki.gg Adventure Guide summaries.
 const DUNGEON_LORE_BY_NAME: Record<string, string> = {
@@ -45,6 +41,6 @@ const DEFAULT_DUNGEON_LORE =
   'A dungeon on the season roster, waiting to add another story to the ledger.'
 
 export function getDungeonLore(dungeon: Pick<DungeonSummary, 'name'>): string {
-  const lore = DUNGEON_LORE_BY_NAME[normalizeDungeonName(dungeon.name)]
+  const lore = DUNGEON_LORE_BY_NAME[toCompactSlug(dungeon.name)]
   return lore ?? DEFAULT_DUNGEON_LORE
 }

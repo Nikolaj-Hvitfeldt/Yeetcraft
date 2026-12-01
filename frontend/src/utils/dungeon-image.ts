@@ -1,10 +1,6 @@
 import type { DungeonSummary, DungeonStats } from '../api/types'
 import { dungeonBannersBySeason, type DungeonBannerSeasonKey } from '../assets/dungeon-images'
-import { toSlug } from './slug'
-
-function normalizeDungeonName(input: string): string {
-  return toSlug(input).replace(/-/g, '')
-}
+import { toCompactSlug } from './slug'
 
 const NAME_TO_BANNER_KEY: Record<string, string> = {
   // season1
@@ -36,7 +32,7 @@ export function getDungeonBannerImage(
   seasonKey: DungeonBannerSeasonKey,
   dungeon: Pick<DungeonSummary, 'name'>,
 ): string | null {
-  const normalizedName = normalizeDungeonName(dungeon.name)
+  const normalizedName = toCompactSlug(dungeon.name)
   const bannerKey = NAME_TO_BANNER_KEY[normalizedName]
   if (!bannerKey) return null
 

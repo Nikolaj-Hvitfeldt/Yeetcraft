@@ -10,6 +10,12 @@ export type ApiErrorKind =
   | 'conflict'
   | 'unknown'
 
+/**
+ * Code for a 2xx write response that parsed as JSON but did not match the
+ * response schema. The server applied the write; only the answer is unreadable.
+ */
+export const RESPONSE_SCHEMA_MISMATCH_CODE = 'response_schema_mismatch'
+
 /** Stable code for a revision-protected write based on outdated data (ADR 002). */
 export const STALE_REVISION_CODE = 'stale_revision'
 
@@ -44,12 +50,19 @@ export function getApiErrorKind(error: unknown): ApiErrorKind {
   return classifyLegacyApiError(error)
 }
 
+/** Only a message that says the token itself is bad; "Unexpected token '<'" is not an auth error. */
+const LEGACY_TOKEN_ERROR_PATTERN =
+  /\b(invalid|expired|missing)\b.*\btoken\b|\btoken\b.*\b(invalid|expired|missing)\b/i
+
 function classifyLegacyApiError(error: unknown): ApiErrorKind {
   if (!(error instanceof Error)) return 'unknown'
 
+  // e.g. response.json() on an HTML page: the body is unreadable, not an auth problem.
+  if (error instanceof SyntaxError) return 'validation'
+
   const message = error.message
 
-  if (message.includes('Unauthorized') || message.includes('token')) {
+  if (message.includes('Unauthorized') || LEGACY_TOKEN_ERROR_PATTERN.test(message)) {
     return 'auth'
   }
 
@@ -113,6 +126,22 @@ export function isRevisionConflictError(error: unknown): boolean {
 
 export const STALE_EVENT_REVISION_MESSAGE =
   'This death was reclassified on the server after you changed it. Re-apply your change on the latest version or discard it.'
+
+/**
+ * True when a write reached the server and was applied (2xx), but its response
+ * failed validation (schema drift). Resending it would replay or conflict with
+ * its own success, so callers settle it as applied and refetch instead.
+ */
+export function isAppliedWriteWithUnreadableResponse(error: unknown): boolean {
+  return (
+    isApiError(error) &&
+    error.kind === 'validation' &&
+    error.code === RESPONSE_SCHEMA_MISMATCH_CODE &&
+    error.status !== undefined &&
+    error.status >= 200 &&
+    error.status < 300
+  )
+}
 
 export function isNotFoundApiError(error: unknown): boolean {
   return getApiErrorKind(error) === 'not_found'

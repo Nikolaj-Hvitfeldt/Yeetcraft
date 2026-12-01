@@ -19,12 +19,25 @@ import type { CreateCorrectionRequest, EventCategory } from './schemas'
 import { getAccessToken } from '../utils/token'
 import { fetchWithTimeout } from '../lib/fetch-with-timeout'
 import { parseApiResponse, throwForFailedResponse } from '../lib/api-response'
+import { ApiError, RESPONSE_SCHEMA_MISMATCH_CODE } from '../utils/api-error'
 
 // Default to same-origin /api so Vite proxies to the backend in dev.
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''
 
 function buildSeasonQuery(seasonId?: string): string {
   return seasonId ? `?seasonId=${encodeURIComponent(seasonId)}` : ''
+}
+
+/**
+ * Reads a 2xx body as JSON. A non-JSON body (e.g. an SPA rewrite serving
+ * index.html for /api) is an unreadable response, not an auth problem.
+ */
+async function readJsonBody(response: Response, endpoint: string): Promise<unknown> {
+  try {
+    return await response.json()
+  } catch {
+    throw new ApiError('validation', `Invalid JSON from ${endpoint}`, { status: response.status })
+  }
 }
 
 function buildWriteHeaders(): HeadersInit {
@@ -49,7 +62,7 @@ async function fetchApi<T>(endpoint: string, schema: z.ZodType<T>): Promise<T> {
     await throwForFailedResponse(response, null)
   }
 
-  const json: unknown = await response.json()
+  const json = await readJsonBody(response, endpoint)
   return parseApiResponse(json, schema, endpoint)
 }
 
@@ -68,7 +81,7 @@ async function fetchEditorApi<T>(endpoint: string, schema: z.ZodType<T>): Promis
     await throwForFailedResponse(response, token)
   }
 
-  const json: unknown = await response.json()
+  const json = await readJsonBody(response, endpoint)
   return parseApiResponse(json, schema, endpoint)
 }
 
@@ -92,8 +105,20 @@ async function fetchApiWithBody<T>(
     await throwForFailedResponse(response, token)
   }
 
-  const json: unknown = await response.json()
-  return parseApiResponse(json, schema, endpoint)
+  const json = await readJsonBody(response, endpoint)
+  try {
+    return parseApiResponse(json, schema, endpoint)
+  } catch (error) {
+    // The server answered 2xx with JSON, so the write was applied; only the
+    // response shape is unexpected. Tag it so the caller does not resend it.
+    if (error instanceof ApiError && error.kind === 'validation') {
+      throw new ApiError('validation', error.message, {
+        status: response.status,
+        code: RESPONSE_SCHEMA_MISMATCH_CODE,
+      })
+    }
+    throw error
+  }
 }
 
 export async function fetchSeasonLeaders(seasonId?: string) {

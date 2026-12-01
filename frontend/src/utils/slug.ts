@@ -8,6 +8,11 @@ export function toSlug(value: string): string {
     .replace(/^-+|-+$/g, '')
 }
 
+/** `toSlug` without separators, used as a lookup key: "Ara-Kara" -> "arakara". */
+export function toCompactSlug(value: string): string {
+  return toSlug(value).replace(/-/g, '')
+}
+
 export function findSeasonBySlug(
   seasons: SeasonSummary[],
   slug: string | undefined,

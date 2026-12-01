@@ -23,12 +23,6 @@ const api = vi.hoisted(() => ({
 
 vi.mock('../../api/api', () => api)
 
-vi.mock('idb-keyval', () => ({
-  get: vi.fn(async () => undefined),
-  set: vi.fn(async () => undefined),
-  del: vi.fn(async () => undefined),
-}))
-
 import { ReviewPage } from './ReviewPage'
 
 const EVENT_ID = '44444444-4444-4444-8444-444444444444'

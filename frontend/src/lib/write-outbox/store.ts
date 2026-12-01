@@ -1,8 +1,8 @@
 import type { StatRow } from '../../api/types'
 import type { SetPlayerStatsBatchRequest } from './types'
-import { getAccessToken } from '../../utils/token'
 import { mergeSetPlayerStatsPayload } from './merge'
-import { loadOutboxSnapshot, persistOutboxSnapshot } from './storage'
+import { loadOutboxSnapshot, persistOutboxSnapshot, quarantineOutboxEntries } from './storage'
+import { fingerprintAccessToken, getCurrentAuthScope, isAuthScopeFingerprint } from './auth-scope'
 import type { EventCategory } from '../../api/schemas'
 import {
   buildCorrectDeathEventDedupeKey,
@@ -17,7 +17,36 @@ import {
   type WriteStatus,
 } from './types'
 
+/*
+ * IndexedDB is the source of truth for the outbox, shared by every open tab.
+ * Each change re-reads the stored snapshot and writes it back inside one
+ * critical section (an in-tab queue plus a cross-tab navigator.locks lock), so
+ * a tab never saves its stale copy over another tab's change. `writesCache` is
+ * only this tab's latest read, for synchronous UI reads. After a change the
+ * tab broadcasts on a BroadcastChannel; other tabs re-read and notify their
+ * subscribers.
+ */
+
 type OutboxListener = (writes: readonly PendingWrite[]) => void
+
+/** Called when another tab changed the outbox, after this tab re-read it. */
+export type OutboxRemoteChangeListener = (
+  previous: readonly PendingWrite[],
+  next: readonly PendingWrite[],
+) => void
+
+export const OUTBOX_STORE_LOCK_NAME = 'yeetcraft-outbox-store'
+export const OUTBOX_CHANNEL_NAME = 'yeetcraft-outbox'
+
+/** Longer than the 45 s request timeout, so a live send never loses its lease. */
+export const SYNC_LEASE_MS = 2 * 60_000
+
+/**
+ * Owner id for `syncing` leases taken by this tab. Only needs to differ
+ * between tabs, so it doesn't use crypto.randomUUID (missing outside secure
+ * contexts, which would break the app on import, not only on writes).
+ */
+export const OUTBOX_TAB_ID = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 
 /** Fields for a content change: new timestamp and the next version. */
 function touched(
@@ -26,9 +55,21 @@ function touched(
   return { updatedAt: new Date().toISOString(), version: getWriteVersion(write) + 1 }
 }
 
+/** A write leaving `syncing` drops its lease. */
+function withoutLease<T extends PendingWrite>(write: T): T {
+  if (write.status === 'syncing' || write.syncLease === undefined) return write
+  const rest = { ...write }
+  delete rest.syncLease
+  return rest
+}
+
 let writesCache: PendingWrite[] = []
+let writesCacheJson = '[]'
 let initPromise: Promise<void> | null = null
+let lockTail: Promise<unknown> = Promise.resolve()
+let channel: BroadcastChannel | null | undefined
 const listeners = new Set<OutboxListener>()
+const remoteListeners = new Set<OutboxRemoteChangeListener>()
 
 function notifyListeners(): void {
   const snapshot = [...writesCache]
@@ -37,28 +78,144 @@ function notifyListeners(): void {
   }
 }
 
-async function persistCurrentWrites(): Promise<void> {
-  await persistOutboxSnapshot(writesCache)
-  notifyListeners()
+/** Replace this tab's copy. Returns false (and keeps the old reference) when nothing changed. */
+function setCache(next: PendingWrite[]): boolean {
+  const json = JSON.stringify(next)
+  if (json === writesCacheJson) return false
+  writesCache = next
+  writesCacheJson = json
+  return true
 }
 
+function requestCrossTabLock<T>(task: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks
+  if (locks?.request) {
+    return locks.request(OUTBOX_STORE_LOCK_NAME, task) as Promise<T>
+  }
+  return task()
+}
+
+/**
+ * Critical section for every read-modify-write of the stored outbox. The
+ * in-tab queue keeps this tab's changes ordered even where navigator.locks is
+ * missing; the lock keeps tabs from interleaving. Never nest calls.
+ */
+function withStoreLock<T>(task: () => Promise<T>): Promise<T> {
+  const run = lockTail.then(() => requestCrossTabLock(task))
+  lockTail = run.catch(() => undefined)
+  return run
+}
+
+function ensureChannel(): void {
+  if (channel !== undefined) return
+  channel =
+    typeof BroadcastChannel === 'function' ? new BroadcastChannel(OUTBOX_CHANNEL_NAME) : null
+  if (!channel) return
+  channel.addEventListener('message', () => {
+    void handleRemoteChange()
+  })
+  // Node (unit tests) would otherwise stay alive for an open channel.
+  ;(channel as unknown as { unref?: () => void }).unref?.()
+}
+
+function broadcastChange(): void {
+  channel?.postMessage({ type: 'changed', from: OUTBOX_TAB_ID })
+}
+
+/**
+ * What remote listeners last saw. Compared against instead of this tab's
+ * cache: a local read may already have picked up the other tab's change
+ * before its message arrived, and listeners must still hear about it.
+ */
+let remoteBaseline: readonly PendingWrite[] = []
+
+async function handleRemoteChange(): Promise<void> {
+  let next: readonly PendingWrite[]
+  try {
+    next = await refreshOutboxFromStorage()
+  } catch {
+    // The next change or read re-reads storage anyway.
+    return
+  }
+  const previous = remoteBaseline
+  if (next === previous) return
+  remoteBaseline = next
+  for (const listener of remoteListeners) {
+    listener(previous, next)
+  }
+}
+
+/** Raw keys stored by older builds become fingerprints. */
+async function migrateRawAuthScopes(writes: PendingWrite[]): Promise<PendingWrite[]> {
+  const needsMigration = writes.some(
+    (write) => write.authScope !== null && !isAuthScopeFingerprint(write.authScope),
+  )
+  if (!needsMigration) return writes
+  return Promise.all(
+    writes.map(async (write) =>
+      write.authScope === null || isAuthScopeFingerprint(write.authScope)
+        ? write
+        : { ...write, authScope: await fingerprintAccessToken(write.authScope) },
+    ),
+  )
+}
+
+/** Read, validate and migrate the stored outbox. Call only inside `withStoreLock`. */
+async function readStoredWrites(): Promise<PendingWrite[]> {
+  const { writes, invalid } = await loadOutboxSnapshot()
+  const migrated = await migrateRawAuthScopes(writes)
+  if (invalid.length > 0) {
+    await quarantineOutboxEntries(invalid)
+  }
+  if (invalid.length > 0 || migrated !== writes) {
+    await persistOutboxSnapshot(migrated)
+  }
+  return migrated
+}
+
+type OutboxTransform<T> = (writes: readonly PendingWrite[]) => {
+  /** The new outbox; omit when nothing changed. */
+  writes?: PendingWrite[]
+  result: T
+}
+
+/** Re-read the stored outbox, apply `transform`, and save the result, all under the lock. */
+async function mutateOutbox<T>(transform: OutboxTransform<T>): Promise<T> {
+  ensureChannel()
+  return withStoreLock(async () => {
+    const stored = await readStoredWrites()
+    const { writes: next, result } = transform(stored)
+    if (next) {
+      await persistOutboxSnapshot(next)
+      broadcastChange()
+    }
+    if (setCache(next ?? stored)) notifyListeners()
+    return result
+  })
+}
+
+/** Re-read the stored outbox into this tab's copy and return it. */
+export async function refreshOutboxFromStorage(): Promise<readonly PendingWrite[]> {
+  ensureChannel()
+  return withStoreLock(async () => {
+    const stored = await readStoredWrites()
+    if (setCache(stored)) notifyListeners()
+    return writesCache
+  })
+}
+
+/**
+ * First read of the stored outbox. A failed read is not cached: the next call
+ * tries again, so one IndexedDB hiccup at startup doesn't break the outbox
+ * until reload.
+ */
 export async function initWriteOutboxStore(): Promise<void> {
   if (!initPromise) {
-    initPromise = (async () => {
-      const snapshot = await loadOutboxSnapshot()
-      writesCache = snapshot.writes.map((write) =>
-        write.status === 'syncing'
-          ? {
-              ...write,
-              status: 'pending' satisfies WriteStatus,
-            }
-          : write,
-      )
-      if (writesCache.some((write, index) => write !== snapshot.writes[index])) {
-        await persistOutboxSnapshot(writesCache)
-      }
-      notifyListeners()
-    })()
+    const attempt = refreshOutboxFromStorage().then(() => undefined)
+    initPromise = attempt
+    attempt.catch(() => {
+      if (initPromise === attempt) initPromise = null
+    })
   }
   await initPromise
 }
@@ -75,6 +232,15 @@ export function subscribeOutbox(listener: OutboxListener): () => void {
   }
 }
 
+export function subscribeOutboxRemoteChanges(listener: OutboxRemoteChangeListener): () => void {
+  ensureChannel()
+  if (remoteListeners.size === 0) remoteBaseline = writesCache
+  remoteListeners.add(listener)
+  return () => {
+    remoteListeners.delete(listener)
+  }
+}
+
 export function findWriteByDedupeKey(dedupeKey: string): PendingWrite | undefined {
   return writesCache.find((write) => write.dedupeKey === dedupeKey)
 }
@@ -88,12 +254,27 @@ export function findSetPlayerStatsWrite(
   return write?.type === 'set-player-stats' ? write : undefined
 }
 
+/**
+ * True when the stored outbox (re-read, so it includes other tabs) has a
+ * `pending` or `syncing` write for the player × season. A new edit for that
+ * cell must then join the outbox instead of racing the queued send.
+ */
+export async function hasOptimisticSetPlayerStatsWrite(
+  playerId: string,
+  seasonId: string,
+): Promise<boolean> {
+  await refreshOutboxFromStorage()
+  const write = findSetPlayerStatsWrite(playerId, seasonId)
+  return write !== undefined && OPTIMISTIC_WRITE_STATUSES.includes(write.status)
+}
+
 export async function removeWriteByDedupeKey(dedupeKey: string): Promise<void> {
-  await initWriteOutboxStore()
-  const nextWrites = writesCache.filter((write) => write.dedupeKey !== dedupeKey)
-  if (nextWrites.length === writesCache.length) return
-  writesCache = nextWrites
-  await persistCurrentWrites()
+  await mutateOutbox((writes) => {
+    const next = writes.filter((write) => write.dedupeKey !== dedupeKey)
+    return next.length === writes.length
+      ? { result: undefined }
+      : { writes: next, result: undefined }
+  })
 }
 
 export function findWriteById(id: string): PendingWrite | undefined {
@@ -127,62 +308,61 @@ async function upsertSetPlayerStatsWriteWithStatus(
   payload: SetPlayerStatsBatchRequest,
   next: { status: 'pending' } | { status: 'conflict'; lastError: string },
 ): Promise<SetPlayerStatsWrite | null> {
-  await initWriteOutboxStore()
-
-  const authScope = getAccessToken()
+  const authScope = await getCurrentAuthScope()
   if (!authScope) {
     return null
   }
 
   const dedupeKey = getSetPlayerStatsDedupeKey(payload)
-  const now = new Date().toISOString()
-  const existingIndex = writesCache.findIndex((write) => write.dedupeKey === dedupeKey)
 
-  if (existingIndex === -1) {
-    const created: SetPlayerStatsWrite = {
-      id: crypto.randomUUID(),
-      type: 'set-player-stats',
-      createdAt: now,
-      updatedAt: now,
-      version: 0,
-      attempts: 0,
-      status: next.status,
-      lastError: next.status === 'conflict' ? next.lastError : undefined,
-      authScope,
-      dedupeKey,
-      payload,
+  return mutateOutbox<SetPlayerStatsWrite>((writes) => {
+    const now = new Date().toISOString()
+    const existing = writes.find((write) => write.dedupeKey === dedupeKey)
+
+    if (!existing) {
+      const created: SetPlayerStatsWrite = {
+        id: crypto.randomUUID(),
+        type: 'set-player-stats',
+        createdAt: now,
+        updatedAt: now,
+        version: 0,
+        attempts: 0,
+        status: next.status,
+        lastError: next.status === 'conflict' ? next.lastError : undefined,
+        authScope,
+        dedupeKey,
+        payload,
+      }
+      return { writes: [...writes, created], result: created }
     }
-    writesCache = [...writesCache, created]
-    await persistCurrentWrites()
-    return created
-  }
 
-  const existing = writesCache[existingIndex]
-  if (existing.type !== 'set-player-stats') {
-    throw new Error(`Unexpected write type for dedupe key ${dedupeKey}`)
-  }
+    if (existing.type !== 'set-player-stats') {
+      throw new Error(`Unexpected write type for dedupe key ${dedupeKey}`)
+    }
 
-  const staysInConflict = existing.status === 'conflict' || next.status === 'conflict'
+    const staysInConflict = existing.status === 'conflict' || next.status === 'conflict'
 
-  const updated: SetPlayerStatsWrite = {
-    ...existing,
-    ...touched(existing),
-    status: staysInConflict ? 'conflict' : 'pending',
-    lastError:
-      next.status === 'conflict'
-        ? next.lastError
-        : existing.status === 'conflict'
-          ? existing.lastError
-          : undefined,
-    authScope,
-    payload: mergeSetPlayerStatsPayload(existing.payload, payload, {
-      preserveQueuedRevision: OPTIMISTIC_WRITE_STATUSES.includes(existing.status),
-    }),
-  }
+    const updated: SetPlayerStatsWrite = withoutLease({
+      ...existing,
+      ...touched(existing),
+      status: staysInConflict ? 'conflict' : 'pending',
+      lastError:
+        next.status === 'conflict'
+          ? next.lastError
+          : existing.status === 'conflict'
+            ? existing.lastError
+            : undefined,
+      authScope,
+      payload: mergeSetPlayerStatsPayload(existing.payload, payload, {
+        preserveQueuedRevision: OPTIMISTIC_WRITE_STATUSES.includes(existing.status),
+      }),
+    })
 
-  writesCache = writesCache.map((write, index) => (index === existingIndex ? updated : write))
-  await persistCurrentWrites()
-  return updated
+    return {
+      writes: writes.map((write) => (write.id === existing.id ? updated : write)),
+      result: updated,
+    }
+  })
 }
 
 /**
@@ -193,34 +373,36 @@ async function upsertSetPlayerStatsWriteWithStatus(
 export async function removeSupersededSetPlayerStatsRows(
   request: SetPlayerStatsBatchRequest,
 ): Promise<void> {
-  await initWriteOutboxStore()
   const dedupeKey = getSetPlayerStatsDedupeKey(request)
-  const existing = writesCache.find((write) => write.dedupeKey === dedupeKey)
-  if (!existing || existing.type !== 'set-player-stats') return
-  // Also applies while the write is `syncing`: bumping the version makes the
-  // in-flight sync settle against the trimmed payload, so a failed sync can
-  // never resend an older row over this newer save.
+  await mutateOutbox((writes) => {
+    const existing = writes.find((write) => write.dedupeKey === dedupeKey)
+    if (!existing || existing.type !== 'set-player-stats') return { result: undefined }
+    // Also applies while the write is `syncing`: bumping the version makes the
+    // in-flight sync settle against the trimmed payload, so a failed sync can
+    // never resend an older row over this newer save.
 
-  const savedDungeonIds = new Set(request.stats.map((row) => row.dungeonId))
-  const remaining = existing.payload.stats.filter((row) => !savedDungeonIds.has(row.dungeonId))
+    const savedDungeonIds = new Set(request.stats.map((row) => row.dungeonId))
+    const remaining = existing.payload.stats.filter((row) => !savedDungeonIds.has(row.dungeonId))
 
-  if (remaining.length === 0) {
-    await removeWriteByDedupeKey(dedupeKey)
-    return
-  }
+    if (remaining.length === 0) {
+      return { writes: writes.filter((write) => write.id !== existing.id), result: undefined }
+    }
 
-  if (remaining.length === existing.payload.stats.length) return
+    if (remaining.length === existing.payload.stats.length) return { result: undefined }
 
-  writesCache = writesCache.map((write) =>
-    write.id === existing.id
-      ? {
-          ...existing,
-          ...touched(existing),
-          payload: { ...existing.payload, stats: remaining },
-        }
-      : write,
-  )
-  await persistCurrentWrites()
+    return {
+      writes: writes.map((write) =>
+        write.id === existing.id
+          ? {
+              ...existing,
+              ...touched(existing),
+              payload: { ...existing.payload, stats: remaining },
+            }
+          : write,
+      ),
+      result: undefined,
+    }
+  })
 }
 
 function isSameRow(
@@ -248,46 +430,47 @@ export async function settleSetPlayerStatsWriteAfterSync(
   sentPayload: SetPlayerStatsBatchRequest,
   savedRows: readonly StatRow[],
 ): Promise<void> {
-  await initWriteOutboxStore()
-  const target = writesCache.find((write) => write.id === writeId)
-  if (!target || target.type !== 'set-player-stats') return
+  await mutateOutbox((writes) => {
+    const target = writes.find((write) => write.id === writeId)
+    if (!target || target.type !== 'set-player-stats') return { result: undefined }
 
-  const remaining = target.payload.stats.filter(
-    (row) => !sentPayload.stats.some((sent) => isSameRow(row, sent)),
-  )
+    const remaining = target.payload.stats.filter(
+      (row) => !sentPayload.stats.some((sent) => isSameRow(row, sent)),
+    )
 
-  if (remaining.length === 0) {
-    await removeWriteByDedupeKey(target.dedupeKey)
-    return
-  }
+    if (remaining.length === 0) {
+      return { writes: writes.filter((write) => write.id !== writeId), result: undefined }
+    }
 
-  const savedRevisions = new Map<string, number>()
-  for (const row of savedRows) {
-    if (row.revision !== undefined) savedRevisions.set(row.dungeonId, row.revision)
-  }
+    const savedRevisions = new Map<string, number>()
+    for (const row of savedRows) {
+      if (row.revision !== undefined) savedRevisions.set(row.dungeonId, row.revision)
+    }
 
-  const stats =
-    target.status === 'conflict'
-      ? remaining
-      : remaining.map((row) => {
-          const revision = savedRevisions.get(row.dungeonId)
-          return revision === undefined ? row : { ...row, expectedRevision: revision }
-        })
+    const stats =
+      target.status === 'conflict'
+        ? remaining
+        : remaining.map((row) => {
+            const revision = savedRevisions.get(row.dungeonId)
+            return revision === undefined ? row : { ...row, expectedRevision: revision }
+          })
 
-  const status: WriteStatus =
-    target.status === 'conflict' || target.status === 'failed' ? target.status : 'pending'
+    const status: WriteStatus =
+      target.status === 'conflict' || target.status === 'failed' ? target.status : 'pending'
 
-  writesCache = writesCache.map((write) =>
-    write.id === writeId
-      ? {
-          ...target,
-          ...touched(target),
-          status,
-          payload: { ...target.payload, stats },
-        }
-      : write,
-  )
-  await persistCurrentWrites()
+    const settled: SetPlayerStatsWrite = withoutLease({
+      ...target,
+      ...touched(target),
+      status,
+      nextAttemptAt: undefined,
+      payload: { ...target.payload, stats },
+    })
+
+    return {
+      writes: writes.map((write) => (write.id === writeId ? settled : write)),
+      result: undefined,
+    }
+  })
 }
 
 /**
@@ -299,81 +482,164 @@ export async function requeueConflictedWrite(
   writeId: string,
   payload: SetPlayerStatsBatchRequest,
 ): Promise<boolean> {
-  await initWriteOutboxStore()
-  const target = writesCache.find((write) => write.id === writeId)
-  if (!target || target.status !== 'conflict' || target.type !== 'set-player-stats') return false
+  return mutateOutbox((writes) => {
+    const target = writes.find((write) => write.id === writeId)
+    if (!target || target.status !== 'conflict' || target.type !== 'set-player-stats') {
+      return { result: false }
+    }
 
-  writesCache = writesCache.map((write) =>
-    write.id === writeId
-      ? {
-          ...target,
-          ...touched(target),
-          payload,
-          status: 'pending' satisfies WriteStatus,
-          attempts: 0,
-          lastError: undefined,
-        }
-      : write,
-  )
-  await persistCurrentWrites()
-  return true
+    return {
+      writes: writes.map((write) =>
+        write.id === writeId
+          ? {
+              ...target,
+              ...touched(target),
+              payload,
+              status: 'pending' satisfies WriteStatus,
+              attempts: 0,
+              lastError: undefined,
+              nextAttemptAt: undefined,
+            }
+          : write,
+      ),
+      result: true,
+    }
+  })
+}
+
+export type WriteBookkeepingPatch = Partial<
+  Pick<PendingWrite, 'status' | 'attempts' | 'lastError' | 'nextAttemptAt'>
+>
+
+/**
+ * Sync bookkeeping (status, attempts, lastError, backoff). Does not bump
+ * `version`: these updates are not content changes and must not look like one.
+ */
+export async function updateWrite(id: string, patch: WriteBookkeepingPatch): Promise<void> {
+  await mutateOutbox((writes) => {
+    if (!writes.some((write) => write.id === id)) return { result: undefined }
+    return {
+      writes: writes.map((write) =>
+        write.id === id
+          ? withoutLease({ ...write, ...patch, updatedAt: new Date().toISOString() })
+          : write,
+      ),
+      result: undefined,
+    }
+  })
 }
 
 /**
- * Sync bookkeeping (status, attempts, lastError). Does not bump `version`:
- * these updates are not content changes and must not look like one.
+ * Take a `pending` write for sending: mark it `syncing` with this tab's lease.
+ * Returns null (and changes nothing) when the stored write is gone, no longer
+ * `pending`, or has changed since `expectedVersion`.
  */
-export async function updateWrite(
+export async function claimWriteForSync(
   id: string,
-  patch: Partial<Pick<PendingWrite, 'status' | 'attempts' | 'lastError'>>,
-): Promise<void> {
-  await initWriteOutboxStore()
-  writesCache = writesCache.map((write) =>
-    write.id === id
-      ? {
-          ...write,
-          ...patch,
-          updatedAt: new Date().toISOString(),
-        }
-      : write,
-  )
-  await persistCurrentWrites()
+  expectedVersion: number,
+): Promise<PendingWrite | null> {
+  return mutateOutbox<PendingWrite | null>((writes) => {
+    const target = writes.find((write) => write.id === id)
+    if (!target || target.status !== 'pending' || getWriteVersion(target) !== expectedVersion) {
+      return { result: null }
+    }
+    const claimed: PendingWrite = {
+      ...target,
+      status: 'syncing',
+      syncLease: { owner: OUTBOX_TAB_ID, expiresAt: Date.now() + SYNC_LEASE_MS },
+      updatedAt: new Date().toISOString(),
+    }
+    return {
+      writes: writes.map((write) => (write.id === id ? claimed : write)),
+      result: claimed,
+    }
+  })
 }
 
-export async function resetWriteForManualRetry(writeId: string): Promise<boolean> {
-  await initWriteOutboxStore()
-  const target = writesCache.find((write) => write.id === writeId)
-  if (!target || target.status !== 'failed') return false
+export type CompleteSyncResult =
+  | { removed: true }
+  /** The write changed (or was replaced) while in flight; `current` holds its dedupe key now. */
+  | { removed: false; current: PendingWrite | undefined }
 
-  writesCache = writesCache.map((write) =>
-    write.id === writeId
-      ? {
-          ...write,
-          ...touched(write),
-          status: 'pending' satisfies WriteStatus,
-          attempts: 0,
-          lastError: undefined,
-        }
-      : write,
-  )
-  await persistCurrentWrites()
-  return true
+/**
+ * The server applied `sent`. Remove it if the stored write is still exactly
+ * what was sent; otherwise return what holds its dedupe key now, for the
+ * caller to settle.
+ */
+export async function completeSyncedWrite(
+  sent: PendingWrite,
+  sentVersion: number,
+): Promise<CompleteSyncResult> {
+  return mutateOutbox<CompleteSyncResult>((writes) => {
+    const current = writes.find((write) => write.dedupeKey === sent.dedupeKey)
+    if (current && current.id === sent.id && getWriteVersion(current) === sentVersion) {
+      return {
+        writes: writes.filter((write) => write.id !== sent.id),
+        result: { removed: true },
+      }
+    }
+    return { result: { removed: false, current } }
+  })
+}
+
+/**
+ * Put `syncing` writes whose sender is gone back to `pending`. With
+ * navigator.locks the caller holds the cross-tab sync lock and has nothing in
+ * flight, so every `syncing` write is orphaned (its tab closed or crashed
+ * mid-send). Without it, only expired leases are released.
+ */
+export async function releaseOrphanedSyncingWrites(options: {
+  holdsCrossTabSyncLock: boolean
+}): Promise<void> {
+  const now = Date.now()
+  await mutateOutbox((writes) => {
+    const isOrphaned = (write: PendingWrite) =>
+      write.status === 'syncing' &&
+      (options.holdsCrossTabSyncLock ||
+        !write.syncLease ||
+        write.syncLease.owner === OUTBOX_TAB_ID ||
+        write.syncLease.expiresAt <= now)
+    if (!writes.some(isOrphaned)) return { result: undefined }
+    return {
+      writes: writes.map((write) =>
+        isOrphaned(write) ? withoutLease({ ...write, status: 'pending' }) : write,
+      ),
+      result: undefined,
+    }
+  })
+}
+
+const MANUAL_RETRY_RESET = {
+  status: 'pending',
+  attempts: 0,
+  lastError: undefined,
+  nextAttemptAt: undefined,
+} as const
+
+export async function resetWriteForManualRetry(writeId: string): Promise<boolean> {
+  return mutateOutbox((writes) => {
+    const target = writes.find((write) => write.id === writeId)
+    if (!target || target.status !== 'failed') return { result: false }
+
+    return {
+      writes: writes.map((write) =>
+        write.id === writeId ? { ...write, ...touched(write), ...MANUAL_RETRY_RESET } : write,
+      ),
+      result: true,
+    }
+  })
 }
 
 export async function resetFailedWritesForManualRetry(): Promise<void> {
-  await initWriteOutboxStore()
-  writesCache = writesCache.map((write) =>
-    write.status === 'failed'
-      ? {
-          ...write,
-          ...touched(write),
-          status: 'pending' satisfies WriteStatus,
-          attempts: 0,
-          lastError: undefined,
-        }
-      : write,
-  )
-  await persistCurrentWrites()
+  await mutateOutbox((writes) => {
+    if (!writes.some((write) => write.status === 'failed')) return { result: undefined }
+    return {
+      writes: writes.map((write) =>
+        write.status === 'failed' ? { ...write, ...touched(write), ...MANUAL_RETRY_RESET } : write,
+      ),
+      result: undefined,
+    }
+  })
 }
 
 export function findCorrectDeathEventWrite(eventId: string): CorrectDeathEventWrite | undefined {
@@ -406,75 +672,78 @@ export type QueueCorrectionResult =
 export async function upsertCorrectDeathEventWrite(
   input: QueueCorrectionInput,
 ): Promise<QueueCorrectionResult> {
-  await initWriteOutboxStore()
-
-  const authScope = getAccessToken()
+  const authScope = await getCurrentAuthScope()
   if (!authScope) return { kind: 'no_access' }
 
   const dedupeKey = buildCorrectDeathEventDedupeKey(input.eventId)
-  const existing = writesCache.find((write) => write.dedupeKey === dedupeKey)
 
-  if (!existing) {
-    if (input.toCategory === input.context.baseCategory) return { kind: 'unchanged' }
-    const now = new Date().toISOString()
-    const created: CorrectDeathEventWrite = {
-      id: crypto.randomUUID(),
-      type: 'correct-death-event',
-      createdAt: now,
-      updatedAt: now,
-      version: 0,
-      attempts: 0,
-      status: 'pending',
+  return mutateOutbox<QueueCorrectionResult>((writes) => {
+    const existing = writes.find((write) => write.dedupeKey === dedupeKey)
+
+    if (!existing) {
+      if (input.toCategory === input.context.baseCategory) return { result: { kind: 'unchanged' } }
+      const now = new Date().toISOString()
+      const created: CorrectDeathEventWrite = {
+        id: crypto.randomUUID(),
+        type: 'correct-death-event',
+        createdAt: now,
+        updatedAt: now,
+        version: 0,
+        attempts: 0,
+        status: 'pending',
+        authScope,
+        dedupeKey,
+        payload: {
+          eventId: input.eventId,
+          idempotencyKey: crypto.randomUUID(),
+          actor: CORRECTION_ACTOR,
+          expectedEventRevision: input.expectedEventRevision,
+          toCategory: input.toCategory,
+        },
+        context: input.context,
+      }
+      return { writes: [...writes, created], result: { kind: 'queued', write: created } }
+    }
+
+    if (existing.type !== 'correct-death-event') {
+      throw new Error(`Unexpected write type for dedupe key ${dedupeKey}`)
+    }
+
+    const inConflict = existing.status === 'conflict'
+    if (
+      !inConflict &&
+      existing.status !== 'syncing' &&
+      input.toCategory === existing.context.baseCategory
+    ) {
+      return {
+        writes: writes.filter((write) => write.id !== existing.id),
+        result: { kind: 'cancelled' },
+      }
+    }
+
+    if (input.toCategory === existing.payload.toCategory) {
+      return { result: { kind: 'queued', write: existing } }
+    }
+
+    const updated: CorrectDeathEventWrite = withoutLease({
+      ...existing,
+      ...touched(existing),
+      status: inConflict ? 'conflict' : 'pending',
+      attempts: inConflict ? existing.attempts : 0,
+      lastError: inConflict ? existing.lastError : undefined,
+      nextAttemptAt: inConflict ? existing.nextAttemptAt : undefined,
       authScope,
-      dedupeKey,
       payload: {
-        eventId: input.eventId,
+        ...existing.payload,
         idempotencyKey: crypto.randomUUID(),
-        actor: CORRECTION_ACTOR,
-        expectedEventRevision: input.expectedEventRevision,
         toCategory: input.toCategory,
       },
-      context: input.context,
+    })
+    return {
+      writes: writes.map((write) => (write.id === existing.id ? updated : write)),
+      result: { kind: 'queued', write: updated },
     }
-    writesCache = [...writesCache, created]
-    await persistCurrentWrites()
-    return { kind: 'queued', write: created }
-  }
-
-  if (existing.type !== 'correct-death-event') {
-    throw new Error(`Unexpected write type for dedupe key ${dedupeKey}`)
-  }
-
-  const inConflict = existing.status === 'conflict'
-  if (
-    !inConflict &&
-    existing.status !== 'syncing' &&
-    input.toCategory === existing.context.baseCategory
-  ) {
-    await removeWriteByDedupeKey(dedupeKey)
-    return { kind: 'cancelled' }
-  }
-
-  if (input.toCategory === existing.payload.toCategory) {
-    return { kind: 'queued', write: existing }
-  }
-
-  const updated: CorrectDeathEventWrite = {
-    ...existing,
-    ...touched(existing),
-    status: inConflict ? 'conflict' : 'pending',
-    attempts: inConflict ? existing.attempts : 0,
-    lastError: inConflict ? existing.lastError : undefined,
-    authScope,
-    payload: {
-      ...existing.payload,
-      idempotencyKey: crypto.randomUUID(),
-      toCategory: input.toCategory,
-    },
-  }
-  writesCache = writesCache.map((write) => (write.id === existing.id ? updated : write))
-  await persistCurrentWrites()
-  return { kind: 'queued', write: updated }
+  })
 }
 
 /**
@@ -487,34 +756,35 @@ export async function settleCorrectDeathEventWriteAfterSync(
   writeId: string,
   applied: { toCategory: EventCategory; eventRevisionAfter: number },
 ): Promise<void> {
-  await initWriteOutboxStore()
-  const target = writesCache.find((write) => write.id === writeId)
-  if (!target || target.type !== 'correct-death-event') return
+  await mutateOutbox((writes) => {
+    const target = writes.find((write) => write.id === writeId)
+    if (!target || target.type !== 'correct-death-event') return { result: undefined }
 
-  if (target.payload.toCategory === applied.toCategory) {
-    await removeWriteByDedupeKey(target.dedupeKey)
-    return
-  }
+    if (target.payload.toCategory === applied.toCategory) {
+      return { writes: writes.filter((write) => write.id !== writeId), result: undefined }
+    }
 
-  const status: WriteStatus =
-    target.status === 'conflict' || target.status === 'failed' ? target.status : 'pending'
+    const status: WriteStatus =
+      target.status === 'conflict' || target.status === 'failed' ? target.status : 'pending'
 
-  writesCache = writesCache.map((write) =>
-    write.id === writeId
-      ? {
-          ...target,
-          ...touched(target),
-          status,
-          payload: {
-            ...target.payload,
-            idempotencyKey: crypto.randomUUID(),
-            expectedEventRevision: applied.eventRevisionAfter,
-          },
-          context: { ...target.context, baseCategory: applied.toCategory },
-        }
-      : write,
-  )
-  await persistCurrentWrites()
+    const settled: CorrectDeathEventWrite = withoutLease({
+      ...target,
+      ...touched(target),
+      status,
+      nextAttemptAt: undefined,
+      payload: {
+        ...target.payload,
+        idempotencyKey: crypto.randomUUID(),
+        expectedEventRevision: applied.eventRevisionAfter,
+      },
+      context: { ...target.context, baseCategory: applied.toCategory },
+    })
+
+    return {
+      writes: writes.map((write) => (write.id === writeId ? settled : write)),
+      result: undefined,
+    }
+  })
 }
 
 /**
@@ -526,43 +796,51 @@ export async function requeueConflictedCorrection(
   writeId: string,
   fresh: { category: EventCategory; revision: number },
 ): Promise<'requeued' | 'already_applied' | 'not_found'> {
-  await initWriteOutboxStore()
-  const target = writesCache.find((write) => write.id === writeId)
-  if (!target || target.status !== 'conflict' || target.type !== 'correct-death-event') {
-    return 'not_found'
-  }
+  return mutateOutbox<'requeued' | 'already_applied' | 'not_found'>((writes) => {
+    const target = writes.find((write) => write.id === writeId)
+    if (!target || target.status !== 'conflict' || target.type !== 'correct-death-event') {
+      return { result: 'not_found' }
+    }
 
-  if (fresh.category === target.payload.toCategory) {
-    await removeWriteByDedupeKey(target.dedupeKey)
-    return 'already_applied'
-  }
+    if (fresh.category === target.payload.toCategory) {
+      return { writes: writes.filter((write) => write.id !== writeId), result: 'already_applied' }
+    }
 
-  writesCache = writesCache.map((write) =>
-    write.id === writeId
-      ? {
-          ...target,
-          ...touched(target),
-          status: 'pending' satisfies WriteStatus,
-          attempts: 0,
-          lastError: undefined,
-          payload: {
-            ...target.payload,
-            idempotencyKey: crypto.randomUUID(),
-            expectedEventRevision: fresh.revision,
-          },
-          context: { ...target.context, baseCategory: fresh.category },
-        }
-      : write,
-  )
-  await persistCurrentWrites()
-  return 'requeued'
+    return {
+      writes: writes.map((write) =>
+        write.id === writeId
+          ? {
+              ...target,
+              ...touched(target),
+              status: 'pending' satisfies WriteStatus,
+              attempts: 0,
+              lastError: undefined,
+              nextAttemptAt: undefined,
+              payload: {
+                ...target.payload,
+                idempotencyKey: crypto.randomUUID(),
+                expectedEventRevision: fresh.revision,
+              },
+              context: { ...target.context, baseCategory: fresh.category },
+            }
+          : write,
+      ),
+      result: 'requeued',
+    }
+  })
 }
 
-export function __resetWriteOutboxStoreForTests(
-  writes: PendingWrite[] = [],
-  options?: { keepInMemory?: boolean },
-): void {
-  writesCache = writes
-  initPromise = options?.keepInMemory ? Promise.resolve() : null
+/**
+ * Without `writes`: forget this tab's copy, like a reload (storage is kept;
+ * the test setup clears it before each test). With `writes`: replace the
+ * outbox in memory and in (mocked) storage. The test idb-keyval mock stores
+ * synchronously, so the stored copy is in place when this returns.
+ */
+export function __resetWriteOutboxStoreForTests(writes?: PendingWrite[]): void {
+  writesCache = writes ?? []
+  writesCacheJson = JSON.stringify(writesCache)
+  initPromise = null
+  lockTail = Promise.resolve()
+  if (writes) void persistOutboxSnapshot(writes)
   notifyListeners()
 }

@@ -24,6 +24,10 @@ Vercel cache headers (`frontend/vercel.json`): long-cache hashed `/assets/*`; `m
 
 - Storage: IndexedDB via `idb-keyval` (`yeetcraft-query-cache-v1`)
 - Max age: **7 days**
+- Buster: a hash of `src/api/schemas.ts` and `src/lib/query-keys.ts`, injected
+  at build time (`__QUERY_CACHE_SCHEMA_HASH__` in `vite.config.ts`). Restored
+  queries skip Zod, so a cache written by a bundle with other schemas or query
+  keys is discarded on restore. Deploys that change neither keep the cache.
 - Persisted roots: seasons, leaders, dungeons, player roster (`players` /
   `player-roster`), player stats, dungeon leaderboard
 - `networkMode: 'offlineFirst'`
@@ -35,13 +39,45 @@ Vercel cache headers (`frontend/vercel.json`): long-cache hashed `/assets/*`; `m
 
 ### 4. Write outbox
 
-Pending `PATCH /api/stats/batch` payloads are queued locally and flushed when online. Auth scope is tied to the stored write token. UI surfaces pending/failed/conflict sync via `PendingSyncStatus` and `WriteOutboxSyncListener`.
+Pending `PATCH /api/stats/batch` payloads are queued locally and flushed when online. UI surfaces pending/failed/conflict sync via `PendingSyncStatus` and `WriteOutboxSyncListener`.
+
+- **Auth scope.** Each write stores `authScope`, a SHA-256 fingerprint
+  (`sha256:<hex>`) of the write key it was queued under, never the key itself.
+  A write is sent only while the stored key has the same fingerprint. Raw keys
+  stored by older builds are replaced by their fingerprint on load.
+- **Shared by all tabs.** IndexedDB (`yeetcraft-write-outbox-v1`) is the source
+  of truth. Every change re-reads the stored outbox and writes it back inside
+  one critical section (`navigator.locks` lock `yeetcraft-outbox-store`, plus an
+  in-tab queue), so one tab never saves a stale copy over another tab's edit.
+  After a change a tab posts on the `yeetcraft-outbox` BroadcastChannel; other
+  tabs re-read, overlay queued edits on their caches, and refetch what a synced
+  write touched. Only one tab sends at a time (lock `yeetcraft-outbox-sync`),
+  and each write is re-read and claimed just before it is sent.
+- **Syncing lease.** A `syncing` write carries a lease (owner tab, expiry). A
+  newly opened tab no longer resets it to `pending`. A tab that holds the sync
+  lock releases `syncing` writes left behind by a closed tab; without
+  `navigator.locks`, only an expired lease (2 minutes) is released.
+- **Backoff.** A retryable failure (network, timeout, 5xx) keeps the write
+  `pending` and sets `nextAttemptAt` (2 s × 2^attempts, at most 30 s). The loop
+  never sleeps: it skips writes that are not due, sends the rest, and then sets
+  a timer for the earliest `nextAttemptAt`. Sync also runs on reconnect, on a
+  new edit, on window focus, and when the tab becomes visible. After 5 attempts
+  the write is `failed`.
+- **Validation.** Stored entries are checked with a Zod schema on every read.
+  Malformed entries move to `yeetcraft-write-outbox-v1-quarantine` instead of
+  breaking the outbox. A failed first read is retried on the next call instead
+  of failing until reload.
+- **Applied but unreadable.** A 2xx write response that is JSON but fails the
+  response schema means the server applied the write. The write is settled as
+  applied and the affected queries are refetched; it is never resent. A 2xx
+  body that is not JSON at all (for example an SPA rewrite serving
+  `index.html`) is an unreadable response (`validation`), not an auth error.
 
 Write statuses (`frontend/src/lib/write-outbox/types.ts`):
 
 | Status | Meaning | Sent automatically? |
 | ------ | ------- | ------------------- |
-| `pending` / `syncing` | Queued; shown optimistically on cached reads | Yes, with backoff |
+| `pending` / `syncing` | Queued; shown optimistically on cached reads | Yes, with backoff (`nextAttemptAt`) |
 | `failed` | Permanent error or retries exhausted | No. "Retry now" resends the same payload |
 | `conflict` | Server answered `stale_revision` (ADR 002) | **No.** Not by the sync loop, not by "Retry now", not by the global retry |
 
@@ -89,15 +125,23 @@ against a backend without revision support: no revision on reads means no
      - **Discard my edit.** Remove the write and refetch server totals.
   4. On other pages, the global connection banner says a saved edit needs
      review. It offers no retry.
-- **Direct saves.** A successful online save removes only the dungeons it
-  covered from a queued write, so queued edits for other dungeons, including
-  ones in conflict, are not dropped.
+- **Direct saves.** An online edit is sent directly only when no `pending` or
+  `syncing` write exists for that player × season (in any tab). Otherwise it
+  joins the outbox, so it cannot race the queued send with the same baseline
+  revision. A successful direct save removes only the dungeons it covered from
+  a queued write, so queued edits for other dungeons, including ones in
+  conflict, are not dropped.
+- **Seasons.** Optimistic overlays and returned revisions apply only to cached
+  responses for the edited player **and** season. Dungeons are shared across
+  seasons, so a by-slug entry is matched on its resolved `season.id`.
 - **Edits during a sync.** Each write has a `version` counter. Every payload
   or user-driven status change increments it; sync bookkeeping does not.
   A sync detects that a write changed while its request was in flight by
   comparing the write id and `version`, not `updatedAt`, so an edit in the
   same millisecond is still seen. Rows the server accepted are dropped, newer
-  rows stay queued, and a `conflict` is never lifted. Each write is re-read
+  rows stay queued, and a `conflict` is never lifted. A `stale_revision` 409
+  marks only the write that was sent as `conflict`; a write created under the
+  same key while the request was in flight is left queued. Each write is re-read
   just before sending, so an edit made while earlier writes were syncing is
   not sent stale. Writes persisted before `version` existed count as
   version 0.

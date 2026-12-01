@@ -1,5 +1,74 @@
 import { describe, expect, it } from 'vitest'
-import { isPersistedQueryKey, shouldDehydratePersistedQuery } from './query-persistence'
+import { QueryClient } from '@tanstack/react-query'
+import { persistQueryClientRestore } from '@tanstack/react-query-persist-client'
+import { idbStorage } from '../test/idb-keyval-mock'
+import {
+  isPersistedQueryKey,
+  QUERY_CACHE_BUSTER,
+  QUERY_CACHE_STORAGE_KEY,
+  queryPersistOptions,
+  shouldDehydratePersistedQuery,
+} from './query-persistence'
+
+describe('persisted cache buster', () => {
+  function seedPersistedCache(buster: string) {
+    const now = Date.now()
+    idbStorage.set(
+      QUERY_CACHE_STORAGE_KEY,
+      JSON.stringify({
+        buster,
+        timestamp: now,
+        clientState: {
+          mutations: [],
+          queries: [
+            {
+              queryKey: ['seasons'],
+              queryHash: '["seasons"]',
+              state: {
+                data: { seasons: [] },
+                dataUpdateCount: 1,
+                dataUpdatedAt: now,
+                error: null,
+                errorUpdateCount: 0,
+                errorUpdatedAt: 0,
+                fetchFailureCount: 0,
+                fetchFailureReason: null,
+                fetchMeta: null,
+                isInvalidated: false,
+                status: 'success',
+                fetchStatus: 'idle',
+              },
+            },
+          ],
+        },
+      }),
+    )
+  }
+
+  it('uses the build-injected schema hash as the buster', () => {
+    expect(QUERY_CACHE_BUSTER).toBe('test-schema-hash')
+    expect(queryPersistOptions.buster).toBe(QUERY_CACHE_BUSTER)
+  })
+
+  it('does not restore a cache written by a bundle with other schemas', async () => {
+    seedPersistedCache('older-schema-hash')
+    const queryClient = new QueryClient()
+
+    await persistQueryClientRestore({ queryClient, ...queryPersistOptions })
+
+    expect(queryClient.getQueryData(['seasons'])).toBeUndefined()
+    expect(idbStorage.has(QUERY_CACHE_STORAGE_KEY)).toBe(false)
+  })
+
+  it('restores a cache written with the same schemas', async () => {
+    seedPersistedCache(QUERY_CACHE_BUSTER)
+    const queryClient = new QueryClient()
+
+    await persistQueryClientRestore({ queryClient, ...queryPersistOptions })
+
+    expect(queryClient.getQueryData(['seasons'])).toEqual({ seasons: [] })
+  })
+})
 
 describe('query persistence allowlist', () => {
   it('allows approved read query roots', () => {
