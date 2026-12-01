@@ -7,17 +7,28 @@ export type ApiErrorKind =
   | 'forbidden'
   | 'not_found'
   | 'validation'
+  | 'conflict'
   | 'unknown'
+
+/** Stable code for a revision-protected write based on outdated data (ADR 002). */
+export const STALE_REVISION_CODE = 'stale_revision'
 
 export class ApiError extends Error {
   readonly kind: ApiErrorKind
   readonly status?: number
+  /** Stable machine code from the error body, when the server sent one. */
+  readonly code?: string
 
-  constructor(kind: ApiErrorKind, message: string, options?: { status?: number; cause?: unknown }) {
+  constructor(
+    kind: ApiErrorKind,
+    message: string,
+    options?: { status?: number; code?: string; cause?: unknown },
+  ) {
     super(message)
     this.name = 'ApiError'
     this.kind = kind
     this.status = options?.status
+    this.code = options?.code
   }
 }
 
@@ -70,6 +81,19 @@ function classifyLegacyApiError(error: unknown): ApiErrorKind {
   return 'unknown'
 }
 
+export const STALE_REVISION_MESSAGE =
+  'These stats changed on the server after you edited them. Re-apply your edit on the latest stats or discard it.'
+
+/**
+ * True only for a 409 carrying the stable `stale_revision` code: "your edit
+ * was based on an outdated revision". Any other 409 (another code, or a
+ * code-less body from a proxy) is a plain non-retryable conflict, so it can't
+ * trap a write in a re-apply loop that can never succeed.
+ */
+export function isStaleRevisionError(error: unknown): boolean {
+  return isApiError(error) && error.kind === 'conflict' && error.code === STALE_REVISION_CODE
+}
+
 export function isNotFoundApiError(error: unknown): boolean {
   return getApiErrorKind(error) === 'not_found'
 }
@@ -90,6 +114,10 @@ export function getUserFacingErrorMessage(error: unknown): string {
       return 'The server had trouble loading data. Try again in a moment.'
     case 'validation':
       return 'The server returned unexpected data. Try refreshing the page.'
+    case 'conflict':
+      return isStaleRevisionError(error)
+        ? STALE_REVISION_MESSAGE
+        : 'The server rejected this change because it conflicts with newer data.'
     case 'abort':
       return 'The request was cancelled.'
     case 'unknown':

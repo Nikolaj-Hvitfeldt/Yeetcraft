@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useOnlineStatus } from '../hooks/online-status-context'
 import { useQueryRestorePending } from '../hooks/query-restore-context'
 import { useConnectionTimingSignals } from '../hooks/usePageConnectionState'
-import { useFailedOutboxWrites } from '../hooks/useWriteOutboxStatus'
+import { useWriteOutboxWrites } from '../hooks/useWriteOutboxStatus'
 import { useWriteAccess } from '../hooks/useWriteAccess'
 import {
   ConnectionRefreshRegistrarContext,
@@ -17,13 +17,14 @@ import { getPageConnectionResults } from '../lib/page-connection'
 import { retryOutboxSync } from '../lib/write-outbox/sync'
 import type { PendingWrite } from '../lib/write-outbox/types'
 
-function getGlobalFailedOutboxWrites(
-  failedWrites: readonly PendingWrite[],
+/** Writes not already surfaced by the current page's local sync status. */
+function getGlobalOutboxWrites(
+  writes: readonly PendingWrite[],
   localOutboxScope?: { playerId: string; seasonId: string },
 ): readonly PendingWrite[] {
-  if (!localOutboxScope) return failedWrites
+  if (!localOutboxScope) return writes
 
-  return failedWrites.filter((write) => {
+  return writes.filter((write) => {
     if (write.type !== 'set-player-stats') return true
 
     return !(
@@ -48,7 +49,7 @@ export function ConnectionStatusProvider({ children }: { children: ReactNode }) 
   const registerPageRefresh = useCallback((isRefreshing: boolean) => {
     setIsPageRefreshing(isRefreshing)
   }, [])
-  const failedWrites = useFailedOutboxWrites()
+  const outboxWrites = useWriteOutboxWrites()
   const canWrite = useWriteAccess()
   const isOnline = useOnlineStatus()
   const isRestorePending = useQueryRestorePending()
@@ -96,16 +97,32 @@ export function ConnectionStatusProvider({ children }: { children: ReactNode }) 
     void retryOutboxSync(queryClient)
   }, [queryClient])
 
-  const globalFailedWrites = useMemo(
-    () => (canWrite ? getGlobalFailedOutboxWrites(failedWrites, localOutboxScope) : []),
-    [canWrite, failedWrites, localOutboxScope],
-  )
+  // One outbox subscription, split by status. `outboxWrites` is subscription
+  // state, so this only recomputes when the outbox or page scope changes.
+  const { globalFailedWrites, globalConflictedWrites } = useMemo(() => {
+    if (!canWrite) return { globalFailedWrites: [], globalConflictedWrites: [] }
+    const unscoped = getGlobalOutboxWrites(outboxWrites, localOutboxScope)
+    return {
+      globalFailedWrites: unscoped.filter((write) => write.status === 'failed'),
+      globalConflictedWrites: unscoped.filter((write) => write.status === 'conflict'),
+    }
+  }, [canWrite, outboxWrites, localOutboxScope])
 
   const bannerContent = useMemo(() => {
     if (globalFailedWrites.length > 0) {
       return {
         message: "Couldn't sync changes",
         showRetry: true,
+      }
+    }
+
+    // Conflicts are resolved on the player's profile (re-apply or discard);
+    // a global retry would resend stale data, so none is offered here.
+    if (globalConflictedWrites.length > 0) {
+      return {
+        message:
+          'A saved edit conflicts with newer stats. Open that player’s profile to review it.',
+        showRetry: false,
       }
     }
 
@@ -116,6 +133,7 @@ export function ConnectionStatusProvider({ children }: { children: ReactNode }) 
     return pageResults.bannerContent
   }, [
     globalFailedWrites.length,
+    globalConflictedWrites.length,
     isPageRefreshing,
     pageResults.bannerContent,
     pageResults.connectionState,

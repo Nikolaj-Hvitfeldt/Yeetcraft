@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react'
 import type { DungeonStats, PlayerStatsResponse } from '../api/types'
-import { getApiErrorKind, getUserFacingErrorMessage, isRetryableError } from '../utils/api-error'
+import {
+  getApiErrorKind,
+  getUserFacingErrorMessage,
+  isRetryableError,
+  isStaleRevisionError,
+} from '../utils/api-error'
 import { useSetPlayerStats } from './useSetPlayerStats'
 
 type DungeonBreakdownMode = 'browse' | 'edit'
@@ -72,8 +77,9 @@ export function usePlayerProfileEdit({
   async function handleDoneEdit() {
     if (!playerStats || !draftDungeons || !selectedSeasonId) return
 
+    const originalsById = new Map(playerStats.dungeons.map((row) => [row.dungeon.id, row]))
     const changed = draftDungeons.filter((draftRow) => {
-      const original = playerStats.dungeons.find((row) => row.dungeon.id === draftRow.dungeon.id)
+      const original = originalsById.get(draftRow.dungeon.id)
       if (!original) return true
       return original.deaths !== draftRow.deaths || original.yeets !== draftRow.yeets
     })
@@ -98,10 +104,16 @@ export function usePlayerProfileEdit({
           dungeonId: row.dungeon.id,
           deaths: row.deaths,
           yeets: row.yeets,
+          // ADR 002: the revision cloned into the draft when editing started,
+          // i.e. what the user actually saw. A refetch during editing must
+          // not silently move the baseline forward.
+          ...(row.revision === undefined ? {} : { expectedRevision: row.revision }),
         })),
       })
     } catch (error) {
-      if (isRetryableError(error)) {
+      // Retryable errors are queued; stale revisions are kept in the outbox
+      // as a conflict the profile surfaces with re-apply / discard actions.
+      if (isRetryableError(error) || isStaleRevisionError(error)) {
         return
       }
 

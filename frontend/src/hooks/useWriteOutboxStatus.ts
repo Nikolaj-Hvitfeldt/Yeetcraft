@@ -33,10 +33,6 @@ export function useSetPlayerStatsOutboxStatus(playerId?: string, seasonId?: stri
     id: write.id,
     status: write.status,
     lastError: write.lastError,
+    stats: write.payload.stats,
   }
-}
-
-export function useFailedOutboxWrites(): readonly PendingWrite[] {
-  const writes = useWriteOutboxWrites()
-  return writes.filter((write) => write.status === 'failed')
 }

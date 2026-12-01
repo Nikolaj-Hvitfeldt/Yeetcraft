@@ -1,18 +1,25 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { getUserFacingErrorMessage, isRetryableError } from '../../utils/api-error'
+import {
+  getUserFacingErrorMessage,
+  isRetryableError,
+  isStaleRevisionError,
+} from '../../utils/api-error'
+import { applyStatRowRevisionsToCache } from '../player-stats-cache'
 import { getAccessToken } from '../../utils/token'
 import { writeHandlers } from './handlers'
 import { invalidateSetPlayerStatsQueries } from './reconcile-queries'
 import {
   findWriteByDedupeKey,
+  findWriteById,
   getOutboxWrites,
   initWriteOutboxStore,
   removeWriteByDedupeKey,
   resetFailedWritesForManualRetry,
+  settleSetPlayerStatsWriteAfterSync,
   resetWriteForManualRetry,
   updateWrite,
 } from './store'
-import type { PendingWrite } from './types'
+import { getWriteVersion, type PendingWrite } from './types'
 
 export const MAX_AUTO_SYNC_ATTEMPTS = 5
 export const OUTBOX_SYNC_LOCK_NAME = 'yeetcraft-outbox-sync'
@@ -22,6 +29,7 @@ const MAX_RETRY_DELAY_MS = 30_000
 
 let activeSync: Promise<void> | null = null
 let syncGeneration = 0
+let rerunRequested = false
 
 function getRetryDelayMs(attempts: number): number {
   return Math.min(MAX_RETRY_DELAY_MS, BASE_RETRY_DELAY_MS * 2 ** attempts)
@@ -76,6 +84,11 @@ function shouldAttemptWrite(write: PendingWrite): WriteAttemptEligibility {
     return { attempt: false }
   }
 
+  // ADR 002: never blindly resend a payload the server already called stale.
+  if (write.status === 'conflict') {
+    return { attempt: false }
+  }
+
   if (write.attempts >= MAX_AUTO_SYNC_ATTEMPTS) {
     return { attempt: false, reason: 'Automatic sync attempts exhausted. Retry manually.' }
   }
@@ -92,22 +105,35 @@ async function runWithOptionalLock(task: () => Promise<void>): Promise<void> {
   await task()
 }
 
-async function releaseStaleSyncingWrite(
-  write: PendingWrite,
-  syncedUpdatedAt: string,
-): Promise<void> {
+/**
+ * True when `current` is not the exact content that was sent: a different
+ * write now holds the dedupe key (removed and recreated), or its version
+ * moved. A counter, unlike a millisecond timestamp, can't miss an edit made
+ * in the same millisecond the sync started.
+ */
+function changedSinceSend(current: PendingWrite, sent: PendingWrite, sentVersion: number): boolean {
+  return current.id !== sent.id || getWriteVersion(current) !== sentVersion
+}
+
+async function releaseStaleSyncingWrite(write: PendingWrite, sentVersion: number): Promise<void> {
   const current = findWriteByDedupeKey(write.dedupeKey)
   if (!current || current.id !== write.id || current.status !== 'syncing') return
-  if (current.updatedAt !== syncedUpdatedAt) {
+  if (changedSinceSend(current, write, sentVersion)) {
     await updateWrite(current.id, { status: 'pending' })
   }
 }
 
 async function processWrite(
   queryClient: QueryClient,
-  write: PendingWrite,
+  queued: PendingWrite,
   generation: number,
 ): Promise<void> {
+  // The loop's list is a snapshot from when the loop started, and earlier
+  // writes may have taken a while (requests, backoff). Send what is queued
+  // now, so an edit made in between is neither sent stale nor masked.
+  const write = findWriteById(queued.id)
+  if (!write) return
+
   const eligibility = shouldAttemptWrite(write)
   if (!eligibility.attempt) {
     if (eligibility.reason && write.status === 'pending' && !eligibility.stayPending) {
@@ -119,48 +145,69 @@ async function processWrite(
     return
   }
 
-  const syncedUpdatedAt = write.updatedAt
-  await updateWrite(write.id, { status: 'syncing', updatedAt: syncedUpdatedAt })
+  const sentVersion = getWriteVersion(write)
+  await updateWrite(write.id, { status: 'syncing' })
 
   try {
     const handler = writeHandlers[write.type]
-    await handler(write)
+    const savedRows = await handler(write)
 
     if (generation !== syncGeneration) {
-      await releaseStaleSyncingWrite(write, syncedUpdatedAt)
+      await releaseStaleSyncingWrite(write, sentVersion)
       return
     }
 
     const current = findWriteByDedupeKey(write.dedupeKey)
     if (!current) return
 
-    if (current.updatedAt !== syncedUpdatedAt) {
-      if (current.status !== 'failed') {
-        await updateWrite(current.id, { status: 'pending' })
+    if (changedSinceSend(current, write, sentVersion)) {
+      // Edited mid-flight: keep only what the server has not applied yet,
+      // never resend the rows it just accepted, and never lift a conflict.
+      if (current.type === 'set-player-stats' && write.type === 'set-player-stats') {
+        await settleSetPlayerStatsWriteAfterSync(current.id, write.payload, savedRows)
+        applyStatRowRevisionsToCache(queryClient, write.payload, savedRows)
       }
       return
     }
 
     await removeWriteByDedupeKey(write.dedupeKey)
     if (write.type === 'set-player-stats') {
+      applyStatRowRevisionsToCache(queryClient, write.payload, savedRows)
       await invalidateSetPlayerStatsQueries(queryClient, write.payload)
     }
   } catch (error) {
     if (generation !== syncGeneration) {
-      await releaseStaleSyncingWrite(write, syncedUpdatedAt)
+      await releaseStaleSyncingWrite(write, sentVersion)
       return
     }
 
     const current = findWriteByDedupeKey(write.dedupeKey)
-    if (!current || current.updatedAt !== syncedUpdatedAt) {
+    const message = getUserFacingErrorMessage(error)
+    const nextAttempts = write.attempts + 1
+
+    // Checked before the "changed during sync" branch: the server rejected the
+    // whole batch as stale, and rows merged in mid-flight keep the same stale
+    // baseline, so the write must not go back to pending for a blind resend.
+    if (current && isStaleRevisionError(error)) {
+      // Keep the payload for review; drop the optimistic overlay by
+      // refetching so the user sees the newer server totals.
+      await updateWrite(current.id, {
+        status: 'conflict',
+        attempts: nextAttempts,
+        lastError: message,
+      })
+      if (current.type === 'set-player-stats') {
+        await invalidateSetPlayerStatsQueries(queryClient, current.payload)
+      }
+      return
+    }
+
+    if (!current || changedSinceSend(current, write, sentVersion)) {
       if (current?.status === 'syncing') {
         await updateWrite(current.id, { status: 'pending' })
       }
       return
     }
-
-    const message = getUserFacingErrorMessage(error)
-    const nextAttempts = write.attempts + 1
 
     if (!isRetryableError(error)) {
       await updateWrite(write.id, {
@@ -203,13 +250,20 @@ async function runSyncLoop(queryClient: QueryClient, generation: number): Promis
 
 export async function syncOutbox(queryClient: QueryClient): Promise<void> {
   if (activeSync) {
+    // The active loop took its pending list before this call, so a write
+    // queued since (a new edit, a re-applied conflict) would be missed.
+    // Ask the loop to run again before it settles.
+    rerunRequested = true
     return activeSync
   }
 
   const generation = ++syncGeneration
 
   activeSync = runWithOptionalLock(async () => {
-    await runSyncLoop(queryClient, generation)
+    do {
+      rerunRequested = false
+      await runSyncLoop(queryClient, generation)
+    } while (rerunRequested && generation === syncGeneration)
   }).finally(() => {
     activeSync = null
   })
@@ -229,6 +283,7 @@ export async function retryOutboxSync(queryClient: QueryClient, writeId?: string
 export function __resetOutboxSyncForTests(): void {
   activeSync = null
   syncGeneration = 0
+  rerunRequested = false
 }
 
 export async function __processWriteForTests(
