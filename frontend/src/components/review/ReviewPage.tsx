@@ -7,6 +7,7 @@ import {
 } from '../../hooks/useWriteAccess'
 import { useReviewQueue } from '../../hooks/useReview'
 import { cn } from '../../utils/cn'
+import { countOpenItems } from '../../utils/review-format'
 import { BackButton } from '../ui/BackButton'
 import { DeathEventsPanel } from './DeathEventsPanel'
 import { ReviewQueuePanel } from './ReviewQueuePanel'
@@ -25,9 +26,7 @@ export function ReviewPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const tab: ReviewTab = searchParams.get('tab') === 'held' ? 'held' : 'deaths'
   const openQueue = useReviewQueue('open', { enabled: canWrite })
-  const heldCount = openQueue.data
-    ? Object.values(openQueue.data.openCounts).reduce((sum, count) => sum + count, 0)
-    : null
+  const heldCount = openQueue.data ? countOpenItems(openQueue.data.openCounts) : null
 
   function selectTab(next: ReviewTab) {
     setSearchParams(next === 'held' ? { tab: 'held' } : {}, { replace: true })

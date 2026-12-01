@@ -3,9 +3,15 @@ import type {
   EventCategory,
   EventCause,
   ReprocessResponse,
+  ReviewQueue,
   ReviewReasonCode,
 } from '../api/types'
 import type { CorrectDeathEventWrite } from '../lib/write-outbox/types'
+
+/** Total open review items across all reason codes. */
+export function countOpenItems(openCounts: ReviewQueue['openCounts']): number {
+  return Object.values(openCounts).reduce((sum, count) => sum + count, 0)
+}
 
 export const EVENT_CATEGORIES: readonly EventCategory[] = ['death', 'yeet', 'ignored']
 
@@ -39,7 +45,7 @@ const SOURCE_LABELS: Record<string, string> = {
 
 const numberFormat = new Intl.NumberFormat('en-US')
 
-export function formatAmount(amount: number): string {
+function formatAmount(amount: number): string {
   return numberFormat.format(amount)
 }
 

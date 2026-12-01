@@ -142,5 +142,3 @@ export function getFlavorDescription(title: string, context: FlavorDescriptionCo
 
   return builder(context)
 }
-
-export const FLAVOR_DESCRIPTION_TITLES = Object.keys(FLAVOR_DESCRIPTION_BY_TITLE)

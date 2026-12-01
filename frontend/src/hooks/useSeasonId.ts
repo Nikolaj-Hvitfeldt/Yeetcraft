@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import { useNavigate, useParams, useLocation } from 'react-router-dom'
-import { findSelectedSeason, resolveSeasonId } from '../utils/season'
+import { findSelectedSeason } from '../utils/season'
 import { buildSeasonHomePath, replaceSeasonSlugInPath } from '../utils/routes'
 import { findSeasonBySlug } from '../utils/slug'
 import { useSeasons } from './useStats'
@@ -14,14 +14,11 @@ export function useSeasonId() {
   const seasonList = useMemo(() => seasons ?? [], [seasons])
 
   const selectedSeason = useMemo(
-    () => findSeasonBySlug(seasonList, seasonSlug) ?? findSelectedSeason(seasonList, null),
+    () => findSelectedSeason(seasonList, seasonSlug),
     [seasonList, seasonSlug],
   )
 
-  const selectedSeasonId = useMemo(
-    () => resolveSeasonId(seasonSlug, seasonList),
-    [seasonList, seasonSlug],
-  )
+  const selectedSeasonId = selectedSeason?.id
 
   const isSeasonReady = !isPendingSeasons && selectedSeasonId !== undefined
 
@@ -29,10 +26,8 @@ export function useSeasonId() {
     if (isPendingSeasons || !seasonSlug || !selectedSeason) return
     if (findSeasonBySlug(seasonList, seasonSlug)) return
 
-    const fallbackSeason = findSelectedSeason(seasonList, null)
-    if (!fallbackSeason) return
-
-    navigate(replaceSeasonSlugInPath(location.pathname, seasonList, fallbackSeason), {
+    // The slug matched nothing, so `selectedSeason` is the current-season fallback.
+    navigate(replaceSeasonSlugInPath(location.pathname, seasonList, selectedSeason), {
       replace: true,
     })
   }, [isPendingSeasons, location.pathname, navigate, seasonList, seasonSlug, selectedSeason])

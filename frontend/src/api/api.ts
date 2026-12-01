@@ -195,7 +195,7 @@ export async function fetchDeathEvent(eventId: string) {
 
 export type ReviewStatusFilter = 'open' | 'resolved' | 'all'
 
-export const REVIEW_QUEUE_LIMIT = 500
+const REVIEW_QUEUE_LIMIT = 500
 
 export async function fetchReviewQueue(status: ReviewStatusFilter) {
   // The server lists at most 500; `total` says when more are held than listed.

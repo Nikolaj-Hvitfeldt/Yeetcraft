@@ -2,14 +2,15 @@ import { Navigate } from 'react-router-dom'
 import { LoadingSpinner } from '../LoadingSpinner'
 import { useSeasons } from '../../hooks'
 import { buildSeasonHomePath } from '../../utils/routes'
+import { findSelectedSeason } from '../../utils/season'
 
 export function RootRedirect() {
   const { data: seasons, isPending } = useSeasons()
 
-  if (isPending || !seasons?.length) {
+  const currentSeason = seasons ? findSelectedSeason(seasons, null) : undefined
+  if (isPending || !currentSeason) {
     return <LoadingSpinner />
   }
 
-  const currentSeason = seasons.find((season) => season.isCurrent) ?? seasons[0]
   return <Navigate to={buildSeasonHomePath(currentSeason)} replace />
 }

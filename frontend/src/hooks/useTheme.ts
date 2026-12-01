@@ -10,15 +10,13 @@ import {
 import { themeBackgroundImages } from '../assets/background-themes'
 import { applyColorTheme, applyGlobalTheme, type ThemeName } from '../themes'
 
-export type Theme = ThemeName
-
 const STORAGE_KEY = 'yeetcraft-theme'
-const DEFAULT_THEME: Theme = 'daytime'
+const DEFAULT_THEME: ThemeName = 'daytime'
 
-export const ThemeContext = createContext<ThemeContextValue | null>(null)
+const ThemeContext = createContext<ThemeContextValue | null>(null)
 
 /** In-memory choice used when `localStorage` is blocked or throws. */
-let memoryTheme: Theme | null = null
+let memoryTheme: ThemeName | null = null
 
 function readStoredTheme(): string | null {
   try {
@@ -28,7 +26,7 @@ function readStoredTheme(): string | null {
   }
 }
 
-function writeStoredTheme(theme: Theme): void {
+function writeStoredTheme(theme: ThemeName): void {
   memoryTheme = theme
   try {
     globalThis.localStorage.setItem(STORAGE_KEY, theme)
@@ -37,21 +35,21 @@ function writeStoredTheme(theme: Theme): void {
   }
 }
 
-export function getInitialTheme(): Theme {
+export function getInitialTheme(): ThemeName {
   if (typeof window === 'undefined') return DEFAULT_THEME
   const stored = readStoredTheme()
   if (stored === 'daytime' || stored === 'midnight') return stored
   return DEFAULT_THEME
 }
 
-function applyThemeBackgroundImage(theme: Theme) {
+function applyThemeBackgroundImage(theme: ThemeName) {
   document.documentElement.style.setProperty(
     '--background-theme-image',
     `url("${themeBackgroundImages[theme]}")`,
   )
 }
 
-function applyTheme(theme: Theme) {
+function applyTheme(theme: ThemeName) {
   document.documentElement.setAttribute('data-theme', theme)
   applyGlobalTheme()
   applyColorTheme(theme)
@@ -70,13 +68,13 @@ if (typeof window !== 'undefined') {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(getInitialTheme)
+  const [theme, setThemeState] = useState<ThemeName>(getInitialTheme)
 
   useEffect(() => {
     applyTheme(theme)
   }, [theme])
 
-  const setTheme = useCallback((t: Theme) => {
+  const setTheme = useCallback((t: ThemeName) => {
     setThemeState(t)
     writeStoredTheme(t)
     applyTheme(t)
@@ -92,6 +90,6 @@ export function useTheme(): ThemeContextValue {
 }
 
 interface ThemeContextValue {
-  theme: Theme
-  setTheme: (theme: Theme) => void
+  theme: ThemeName
+  setTheme: (theme: ThemeName) => void
 }

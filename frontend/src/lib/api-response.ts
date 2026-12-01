@@ -69,7 +69,7 @@ function asStableCode(value: unknown): string | undefined {
  * envelope `{ error: { code: "code" } }`. Human text such as
  * `"Bad Request"` is not a stable code and is ignored.
  */
-export function extractErrorCode(bodyText: string): string | undefined {
+function extractErrorCode(bodyText: string): string | undefined {
   let body: unknown
   try {
     body = JSON.parse(bodyText)

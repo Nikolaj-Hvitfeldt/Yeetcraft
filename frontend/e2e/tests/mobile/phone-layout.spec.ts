@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { requireE2EEnvironment } from '../../helpers/env'
 import {
   PLAYER_SEB,
+  REVIEW_PATH,
   SEASON_HOME_PATH,
   buildTokenUnlockPath,
   playerProfilePath,
@@ -34,7 +35,7 @@ test.describe('phone layout', () => {
   test('the Review page and its tabs fit the phone width', async ({ page }) => {
     const { writeToken } = requireE2EEnvironment()
 
-    await page.goto(buildTokenUnlockPath('/review', writeToken))
+    await page.goto(buildTokenUnlockPath(REVIEW_PATH, writeToken))
     await expect(page).not.toHaveURL(/token=/)
     const deathsTab = page.getByRole('tab', { name: 'Recent deaths' })
     const heldTab = page.getByRole('tab', { name: /Held uploads/ })
