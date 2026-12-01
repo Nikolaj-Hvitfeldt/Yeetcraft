@@ -37,7 +37,7 @@ function deathEvent(overrides: Partial<DeathEvent> = {}): DeathEvent {
     ordinal: 0,
     encounterId: 2093,
     player: { id: 'p1', displayName: 'Seb' },
-    character: { id: 'c1', name: 'MostDope', classKey: 'warlock' },
+    character: { id: 'c1', name: 'Testchar A1', classKey: 'warlock' },
     season: { id: 's1', name: 'Test Season' },
     dungeon: { id: 'd1', name: 'Test Dungeon Alpha', shortName: 'Alpha' },
     run: { id: 'r1', keystoneLevel: 12, startedAt: '2025-03-01T20:00:00Z', challengeMapId: 9001 },
@@ -220,7 +220,7 @@ describe('ReviewPage', () => {
         assignableCharacters: [
           {
             id: 'c2',
-            name: 'Nudelkriger',
+            name: 'Testchar A2',
             classKey: 'priest',
             playerId: 'p1',
             playerDisplayName: 'Seb',
@@ -245,7 +245,7 @@ describe('ReviewPage', () => {
     fireEvent.change(within(card).getByLabelText('Character to link'), {
       target: { value: 'c2' },
     })
-    fireEvent.click(within(card).getByRole('button', { name: 'Link to Seb · Nudelkriger' }))
+    fireEvent.click(within(card).getByRole('button', { name: 'Link to Seb · Testchar A2' }))
 
     await waitFor(() => expect(api.fetchAssignReviewCharacter).toHaveBeenCalledWith('item-1', 'c2'))
     expect(await screen.findByText('1 accepted.')).toBeInTheDocument()
@@ -260,7 +260,7 @@ describe('ReviewPage', () => {
         assignableCharacters: [
           {
             id: 'c2',
-            name: 'Nudelkriger',
+            name: 'Testchar A2',
             classKey: null,
             playerId: 'p1',
             playerDisplayName: 'Seb',

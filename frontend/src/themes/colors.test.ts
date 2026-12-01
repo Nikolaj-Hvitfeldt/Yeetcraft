@@ -40,6 +40,18 @@ describe('theme accent colours', () => {
     }
   })
 
+  it.each(THEMES)('%s text on an accent-primary fill meets WCAG AA (4.5:1)', (theme) => {
+    const colors = colorThemes[theme]
+    expect(contrastRatio(colors.accent.onPrimary, colors.accent.primary)).toBeGreaterThanOrEqual(
+      4.5,
+    )
+  })
+
+  it('reuses existing palette colours for text on the accent fill', () => {
+    expect(colorThemes.daytime.accent.onPrimary).toBe(colorThemes.daytime.background.default)
+    expect(colorThemes.midnight.accent.onPrimary).toBe(colorThemes.midnight.text.primary)
+  })
+
   it('keeps the Midnight fill/border accent unchanged', () => {
     expect(colorThemes.midnight.accent.primary).toBe('#9333EA')
   })
@@ -51,6 +63,7 @@ describe('theme accent colours', () => {
     const bgAccent = (theme.backgroundColor as Record<string, Record<string, string>>).accent
 
     expect(textAccent.primary).toBe('var(--color-accent-primary-text)')
+    expect(textAccent['on-primary']).toBe('var(--color-accent-on-primary)')
     expect(textAccent.secondary).toBe('var(--color-accent-secondary)')
     expect(borderAccent.primary).toBe('var(--color-accent-primary)')
     expect(bgAccent.primary).toBe('var(--color-accent-primary)')

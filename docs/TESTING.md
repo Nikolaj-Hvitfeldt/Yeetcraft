@@ -127,6 +127,8 @@ Requires `YEETCRAFT_TEST_MODE=1`, `TEST_DATABASE_URL` pointing at a `_test` data
 # or: make test-integration
 ```
 
+Both run the same scope as the CI `Integration` job: `go test -tags=integration -p 1 ./...`.
+
 ## 5. Playwright E2E
 
 Chromium smoke tests (desktop and a Pixel 7 phone viewport). The E2E API also gets a synthetic, non-secret `COMPANION_API_KEY` (`e2e/helpers/constants.ts`) so review specs can upload deaths. Playwright starts its own Go API on port **18080** and Vite preview on **14173** (not dev ports 8080/4173). Service workers are blocked. The E2E frontend build targets `http://127.0.0.1:18080` directly.
@@ -146,7 +148,7 @@ npm run test:e2e:ui
 | `setup` | Validates env, resets/verifies test DB via `cmd/testdb` |
 | `chromium-read` | Public-read smoke (no writes) |
 | `mobile-read` | Same read smoke on a phone viewport (Pixel 7), plus phone layout checks (`tests/mobile/`: no horizontal scroll on home, profile and Review) |
-| `chromium-write` | Write-access tests and the Review page (`tests/write/review.spec.ts`: uploads synthetic deaths through the real companion route, reclassifies death→yeet→death→ignored while checking totals, a held upload stays after re-check), an offline save that syncs on reconnect (`offline-outbox.spec.ts`), and a forced `stale_revision` conflict resolved with Re-apply and with Discard (`stats-conflict.spec.ts`); serial (`workers: 1`) with per-test `reset`/`verify` |
+| `chromium-write` | Write-access tests and the Review page (`tests/write/review.spec.ts`: uploads synthetic deaths through the real companion route, reclassifies death→yeet→death→ignored while checking totals, a held upload stays after re-check), an offline save that shows "Saved locally", syncs on reconnect, and survives a reload while offline (`offline-outbox.spec.ts`; service workers are blocked, so that reload serves the app shell through a route), and a forced `stale_revision` conflict resolved with Re-apply and with Discard (`stats-conflict.spec.ts`); serial (`workers: 1`) with per-test `reset`/`verify` |
 | `mobile-write` | The Review page specs on a phone viewport; runs after `chromium-write` |
 
 **The write projects own the database.** Write specs `reset` and mutate the
