@@ -42,7 +42,7 @@ test.describe('offline outbox', () => {
     })
 
     await page.goto(buildTokenUnlockPath(playerProfilePath(PLAYER_SEB.slug), writeToken))
-    await expect(page).not.toHaveURL(/[?&]token=/)
+    await expect(page).not.toHaveURL(/token=/)
     await expect(page.getByRole('heading', { name: PLAYER_SEB.name, level: 1 })).toBeVisible()
 
     await context.setOffline(true)

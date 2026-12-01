@@ -76,7 +76,7 @@ test.describe('review page', () => {
     })
 
     await page.goto(buildTokenUnlockPath(REVIEW_PATH, writeToken))
-    await expect(page).not.toHaveURL(/[?&]token=/)
+    await expect(page).not.toHaveURL(/token=/)
     const card = page.getByRole('article', { name: /Seb/ })
     await expect(card).toBeVisible()
     await expect(card.getByRole('button', { name: 'Death', exact: true })).toHaveAttribute(

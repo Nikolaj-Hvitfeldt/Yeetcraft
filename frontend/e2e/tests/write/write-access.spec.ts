@@ -47,7 +47,7 @@ test.describe('write access', () => {
 
     await page.goto(buildTokenUnlockPath(playerProfilePath(PLAYER_SEB.slug), writeToken))
 
-    await expect(page).not.toHaveURL(/[?&]token=/)
+    await expect(page).not.toHaveURL(/token=/)
     await expect(page.getByRole('button', { name: 'Edit Stats' })).toBeVisible()
 
     await page.getByRole('button', { name: 'Edit Stats' }).click()
@@ -82,7 +82,7 @@ test.describe('write access', () => {
 
     await page.goto(buildTokenUnlockPath(SEASON_HOME_PATH, INVALID_WRITE_TOKEN))
 
-    await expect(page).not.toHaveURL(/[?&]token=/)
+    await expect(page).not.toHaveURL(/token=/)
     await expect(page.getByRole('heading', { name: 'Rankings', level: 2 })).toBeVisible()
     await assertNoAuthorizationError(page)
     await expect(page.getByText(INVALID_WRITE_TOKEN)).toHaveCount(0)
