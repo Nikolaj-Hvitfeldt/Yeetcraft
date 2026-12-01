@@ -31,7 +31,11 @@ Without `DATABASE_URL` (or `DB_*` fields), the server starts but API requests re
 DATABASE_URL=postgresql://postgres.[project-ref]:[password]@aws-0-[region].pooler.supabase.com:6543/postgres
 ```
 
-RLS is enabled on all tables with **no public policies**, so only the backend (postgres role) can read/write. RLS for pre-Phase-3 tables is configured on the hosted project, not in the SQL files; migration 005 enables it in SQL for `characters` and every Phase 3 table, and the `player_dungeon_totals` view is `security_invoker` so it does not bypass RLS. The React app calls the Go API, not Supabase directly.
+RLS is enabled on all tables with **no public policies**, so only the backend (postgres role) can read/write. `schema.sql` enables it on every table, so a new Supabase project built from it is locked down too; on existing databases migration 005 enables it for `characters` and every Phase 3 table and migration 006 for the pre-Phase-3 tables. The `player_dungeon_totals` view is `security_invoker` so it does not bypass RLS. The React app calls the Go API, not Supabase directly.
+
+### Database migrations
+
+Hosted databases are changed with the numbered files in [`backend/db/migrations/`](../backend/db/migrations/), applied with `psql -1 -v ON_ERROR_STOP=1 -f <file>` (or pasted whole into the Supabase SQL editor). Phase 3 needs **005 and 006 before the backend from `dev` is deployed, and 007 after it is live**; the full order, checks, and rollback query are in [`backend/db/migrations/README.md`](../backend/db/migrations/README.md). Never run migrations against hosted databases from tests or tooling.
 
 The Go pool enables simple-protocol mode when a Supabase transaction pooler URL is detected.
 

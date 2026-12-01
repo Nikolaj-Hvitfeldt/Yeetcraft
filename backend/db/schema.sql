@@ -28,8 +28,16 @@ create table players (
   id uuid primary key default gen_random_uuid(),
   display_name text not null unique,
   avatar_url text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  -- URL slug, the same rule as backend/internal/slug.ToSlug and the frontend
+  -- toSlug. Unique, so two display names can never share one profile URL.
+  slug text generated always as (
+    trim(both '-' from regexp_replace(lower(display_name), '[^a-z0-9]+', '-', 'g'))
+  ) stored
 );
+
+create unique index players_slug_key
+on players (slug);
 
 create table characters (
   id uuid primary key default gen_random_uuid(),
@@ -199,6 +207,10 @@ on death_events (run_id);
 create index death_events_character_idx
 on death_events (character_id);
 
+-- Keyset paging of the Review page death-event feed: order by (died_at desc, id desc).
+create index death_events_died_at_id_idx
+on death_events (died_at desc, id desc);
+
 -- Ranked cause evidence (at most three per event). No names, realms, or player GUIDs.
 create table death_event_causes (
   death_event_id uuid not null references death_events(id) on delete cascade,
@@ -313,8 +325,15 @@ from (
 ) as components
 group by components.player_id, components.season_id, components.dungeon_id;
 
--- Backend-only access on Supabase: RLS on with no policies (the API role bypasses RLS).
--- characters is included because it stores GUIDs; enabling RLS again is a no-op.
+-- Backend-only access on Supabase: RLS on every table with no policies (the API
+-- role owns the tables and bypasses RLS). Supabase grants anon/authenticated DML
+-- on new public tables by default, so a table without RLS is writable through
+-- PostgREST with the public anon key. Pre-Phase-3 tables: migration 006.
+alter table seasons enable row level security;
+alter table players enable row level security;
+alter table dungeons enable row level security;
+alter table season_dungeons enable row level security;
+alter table player_dungeon_stats enable row level security;
 alter table characters enable row level security;
 alter table stat_adjustments enable row level security;
 alter table companion_ingest_batches enable row level security;
@@ -371,3 +390,55 @@ create constraint trigger death_events_non_negative_totals
 after update or delete on death_events
 deferrable initially deferred
 for each row execute function enforce_non_negative_cell_totals();
+
+-- Database helpers and backend-only hardening (migration 002). increment_player_dungeon_stats
+-- from 002 is not here: migration 007 drops it with the columns it wrote.
+create or replace function set_updated_at()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+create trigger set_player_dungeon_stats_updated_at
+before update on player_dungeon_stats
+for each row
+execute function set_updated_at();
+
+-- Switching the current season is a DB ops step (no HTTP endpoint).
+create or replace function set_current_season(target_season_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not exists (select 1 from seasons where id = target_season_id) then
+    raise exception 'Season % does not exist', target_season_id;
+  end if;
+
+  update seasons set is_current = false where is_current = true;
+
+  update seasons
+  set is_current = true
+  where id = target_season_id;
+end;
+$$;
+
+-- Block anon/authenticated from calling the privileged RPC via PostgREST. The
+-- role names exist on Supabase; elsewhere revoking from public is enough.
+revoke execute on function set_current_season(uuid) from public;
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    revoke execute on function set_current_season(uuid) from anon;
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    revoke execute on function set_current_season(uuid) from authenticated;
+  end if;
+end
+$$;

@@ -104,7 +104,7 @@ func TestDeathEventFeedFiltersPagesAndHidesGUIDs(t *testing.T) {
 		t.Fatalf("expected rank-1 spell cause, got %#v", first.PrimaryCause)
 	}
 	if first.EncounterID == nil || *first.EncounterID != encounterID || first.Run.KeystoneLevel != 12 ||
-		first.Player.ID != testdb.PlayerSebID || first.Dungeon.ID != testdb.DungeonAlphaID || first.Character.Name != "MostDope" {
+		first.Player.ID != testdb.PlayerSebID || first.Dungeon.ID != testdb.DungeonAlphaID || first.Character.Name != "Testchar A1" {
 		t.Fatalf("unexpected event context %#v", first)
 	}
 
