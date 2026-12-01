@@ -1,6 +1,6 @@
 # Companion ingest contract v1 — normative specification (WP1–WP3)
 
-> **Status: Draft — reviewed, not implemented**
+> **Status: v1 — reviewed and frozen; implemented in the Yeetcraft backend (Phase 3)**
 
 This document specifies endpoint surface, authentication, deterministic
 identifiers, batch idempotency boundaries, GUID-first identity, season and
@@ -23,14 +23,15 @@ and corrections happen on the Yeetcraft website post-ingest (see
 
 ## Endpoint and authentication surface
 
-### Planned route
+### Route
 
 ```http
 POST /api/companion/v1/deaths/batch
 Content-Type: application/json
 ```
 
-- **Not implemented** in the Yeetcraft backend at the time of this draft.
+- Implemented in the Yeetcraft backend (Phase 3). File map:
+  [`IMPLEMENTATION_MAP.md`](./IMPLEMENTATION_MAP.md).
 - Separate from `PATCH /api/stats/batch` (browser aggregate edits). Companion
   ingest must not reuse aggregate PATCH semantics.
 
@@ -41,8 +42,9 @@ Content-Type: application/json
   browser `API_KEY` middleware.
 - **Headers:** `X-API-Key` or `Authorization: Bearer <token>` (same header
   patterns as existing write auth).
-- **Fail-closed:** empty or missing `COMPANION_API_KEY` returns **503** with
-  stable code `companion_api_unconfigured`. The route does not fall back to
+- **Fail-closed:** a `COMPANION_API_KEY` that is missing, empty, or shorter
+  than 32 characters returns **503** with stable code
+  `companion_api_unconfigured`. The route does not fall back to
   `API_KEY` or anonymous ingest.
 - **Query `?token=`** is not supported on API routes.
 
@@ -205,20 +207,16 @@ See [Acknowledgement semantics](#acknowledgement-semantics).
 | ------- | ------- |
 | `resolved` | GUID maps to exactly one Yeetcraft character (and thus player owner) |
 | `unknown` | GUID is not mapped; event is quarantined without aggregation; may be re-resolved after mapping |
-| `ambiguous` | Reserved for explicit configuration or data-integrity failure; cannot occur when the planned unique GUID constraint is healthy |
+| `ambiguous` | Reserved for explicit configuration or data-integrity failure; cannot occur when the unique GUID constraint is healthy |
 
 Unknown GUIDs are **never** silently treated as duplicates or used to create
 public players or characters from untrusted log data.
 
-### Sequencing blocker
+### GUID map dependency
 
-This contract depends on Yeetcraft implementing nullable, **unique**
-`characters.guid` as described in
+This contract depends on Yeetcraft's nullable, **unique** `characters.guid`
+(migration `003_characters.sql`), described in
 [`docs/CHARACTERS_AND_BOSS_NEMESIS.md`](../../../docs/CHARACTERS_AND_BOSS_NEMESIS.md).
-
-**That column does not exist yet.** v1 ingest implementation is blocked until
-the character slice lands. Record this dependency in planning; do not implement
-ingest handlers against a hypothetical GUID map.
 
 ---
 
@@ -244,20 +242,20 @@ ingest handlers against a hypothetical GUID map.
 ### Dungeon resolution
 
 - Challenge `MapID` resolves to a Yeetcraft dungeon via nullable unique
-  `dungeons.challenge_map_id` (Phase 3 migration — **not present** in current
-  schema).
+  `dungeons.challenge_map_id` (migration
+  `004_season_bounds_and_challenge_map_id.sql`).
 - An unmapped map ID holds the event for review and **never** auto-creates a
   dungeon row.
 - Dungeon membership may **corroborate or narrow** season candidates but is
   **never sufficient alone** to establish a season (dungeons can return in
   later seasons).
 
-### Current schema gaps (verified)
+### Schema support
 
-| Gap | Current state | Planned resolution |
-| --- | ------------- | ------------------ |
-| Season date bounds | `seasons` has `name`, `expansion`, `is_current` only | Phase 3: `starts_at`, `ends_at` non-overlapping bounds |
-| Challenge map ID | `dungeons` has no game/instance ID column | Phase 3: `challenge_map_id` nullable unique |
+| Need | Schema (migration `004_season_bounds_and_challenge_map_id.sql`) |
+| ---- | ------ |
+| Season date bounds | `seasons.starts_at`, `seasons.ends_at`, non-overlapping |
+| Challenge map ID | `dungeons.challenge_map_id`, nullable unique |
 
 ---
 
@@ -656,7 +654,7 @@ optional `error.retryable`). Codes are stable across implementations.
 | 422 | `trailing_json_not_allowed` | no | Bytes after the first JSON value |
 | 422 | `invalid_batch_id` | no | `batchId` is not a lowercase UUID |
 | 429 | `rate_limit_exceeded` | yes | Route rate limit exceeded |
-| 503 | `companion_api_unconfigured` | yes | `COMPANION_API_KEY` missing or empty on server |
+| 503 | `companion_api_unconfigured` | yes | `COMPANION_API_KEY` missing, empty, or shorter than 32 characters on server |
 | 503 | `ingest_temporarily_unavailable` | yes | Transient failure (including database) with no acknowledgement stored |
 
 `companion_api_unconfigured` is distinct from browser `API_KEY` **503** behavior
@@ -694,8 +692,8 @@ the website ([ADR 001](../../../docs/adr/001-post-ingest-classification-and-corr
 ## Server behavior after ingest
 
 The sections above define the **companion wire contract** only. The following
-Yeetcraft ADRs specify **planned, not implemented** server behavior after
-ingest. They are linked here for context; they do **not** extend the ingest
+Yeetcraft ADRs specify server behavior after ingest (implemented in Phases 3
+and 5). They are linked here for context; they do **not** extend the ingest
 request or response schemas.
 
 | Topic | Document |

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://yeetcraft.dev/contracts/companion/v1/schema/error.schema.json",
-  "$comment": "Status: Draft — reviewed, not implemented",
+  "$comment": "Status: v1 — reviewed and frozen; implemented in the Yeetcraft backend (Phase 3)",
   "title": "Companion ingest error response v1",
   "type": "object",
   "additionalProperties": false,

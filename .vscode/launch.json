@@ -2,13 +2,12 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "type": "java",
-      "name": "Run Ktor Server",
+      "type": "go",
+      "name": "Run API server",
       "request": "launch",
-      "mainClass": "com.yeetcraft.ApplicationKt",
-      "projectName": "yeetcraft-backend",
-      "cwd": "${workspaceFolder}/backend",
-      "preLaunchTask": "gradle: build"
+      "mode": "auto",
+      "program": "${workspaceFolder}/backend/cmd/server",
+      "cwd": "${workspaceFolder}/backend"
     }
   ]
 }
