@@ -90,9 +90,9 @@ Phase 3 ingest does **not** teach `Prepare` to iterate `backend/db/migrations/`.
 | Path | Status | Phase | Role |
 | ---- | ------ | ----- | ---- |
 | `backend/db/schema.sql` | extended (Phase 3) | 3 (after character slice) | Fresh-database DDL: season bounds, `dungeons.challenge_map_id`, ingest/event/quarantine/adjustment/correction tables. Must stay aligned with numbered migrations. |
-| `backend/db/migrations/002_functions_and_security.sql` | existing — do not renumber | pre-Phase 3 | Leave in place. Its `increment_player_dungeon_stats` bypasses the ledger and must not be used after 005. |
+| `backend/db/migrations/002_functions_and_security.sql` | existing — do not renumber | pre-Phase 3 | Leave in place. Migration 005 drops its `increment_player_dungeon_stats`. |
 | `backend/db/migrations/004_season_bounds_and_challenge_map_id.sql` | implemented (Phase 3) | 3 | `starts_at`/`ends_at` (non-overlapping) and `challenge_map_id`. |
-| `backend/db/migrations/005_companion_ingest_and_adjustment_ledger.sql` | implemented (Phase 3) | 3 | Aggregate `revision`, `stat_adjustments` + legacy baseline import, `companion_ingest_batches`, `companion_runs`, `death_events`, `death_event_causes`, `companion_review_items`, `death_event_corrections`, `player_dungeon_totals` view (`security_invoker`), RLS on new tables and `characters`. Verified identical to fresh `schema.sql` via `pg_dump --schema-only`. |
+| `backend/db/migrations/005_companion_ingest_and_adjustment_ledger.sql` | implemented (Phase 3) | 3 | Aggregate `revision`, `stat_adjustments` + legacy baseline import + parity guard, then **drops** `player_dungeon_stats.deaths/yeets` and `increment_player_dungeon_stats` (not purely additive; owner-approved), `companion_ingest_batches`, `companion_runs`, `death_events`, `death_event_causes`, `companion_review_items`, `death_event_corrections`, `player_dungeon_totals` view (`security_invoker`), RLS on new tables and `characters`. Verified identical to fresh `schema.sql` via `pg_dump --schema-only`. |
 | `backend/db/testdata/seed.sql` | extended (Phase 3) | 3 | Synthetic season bounds, challenge map IDs, character GUIDs (after character slice), ingest/quarantine/adjustment fixtures. No real GUIDs, names, realms, credentials, or URLs. |
 | `backend/db/testdata/reset_stats.sql` | extended (Phase 3) | 3 | Restore derived aggregates, revisions, and replaceable adjustments to the seeded baseline. |
 | `backend/internal/testdb/client.go` | extended (Phase 3) | 3 | `Prepare` / seed / reset / verify. Keep applying `schema.sql` only; do not iterate numbered migrations in Phase 3. |
@@ -116,7 +116,7 @@ Keep handlers thin. Put SQL, joins, aggregation, and transactions in `internal/r
 | `backend/internal/repository/season_resolve.go` | implemented (Phase 3) | 3 | Resolve run-start instant against non-overlapping `starts_at`/`ends_at`; validate companion `seasonId` hint; corroborate `(seasonId, dungeonId)` membership. Dungeon membership never establishes a season alone. |
 | `backend/internal/repository/ingest.go` | implemented (Phase 3) | 3 | Envelope already validated: one transaction, `batchId` fingerprint replay/`batch_conflict`, ordered per-event accept/duplicate/`needs_review`/reject, GUID → character, map ID → dungeon. |
 | `backend/internal/repository/events.go` | implemented (Phase 3) | 3 | Canonical event rows (`clientEventId`, server default `category = death`, event revision). Duplicate identical fingerprint must not reset website corrections. |
-| `backend/internal/repository/adjustments.go` | implemented (Phase 3) | 3 | Legacy baseline import, one replaceable manual adjustment per player × season × dungeon × category, aggregate revision. |
+| `backend/internal/repository/adjustments.go` | implemented (Phase 3) | 3 | Cell locking and revision bump, view-based negative guard, one replaceable manual adjustment per player × season × dungeon × category, aggregate revision. |
 | `backend/internal/repository/corrections.go` | implemented (Phase 3) | 3 | Allowed transition matrix, `expectedEventRevision`, correction idempotency, audit insert, aggregate side effects ([ADR 001](../../../docs/adr/001-post-ingest-classification-and-corrections.md)). |
 | `backend/internal/companion/` | implemented (Phase 3; not in the original map) | 3 | Wire package with no DB/HTTP deps: single-document JSON decode with depth and duplicate-key checks, structural validation mirroring the request JSON Schema, semantic checks, `clientRunId`/`clientEventId` recomputation, immutable event fingerprint. Keeps the handler thin. |
 
@@ -200,11 +200,11 @@ Choices the frozen contract and ADRs left open, made while the owner was unavail
 
 | Topic | Decision |
 | ----- | -------- |
-| Derived read model | `player_dungeon_totals` view (events + `legacy_import` + `manual`) backs every public aggregate read. `player_dungeon_stats` keeps `revision` and a snapshot re-derived in each write transaction; its `>= 0` CHECK guards displayed totals. |
+| Derived read model | `player_dungeon_totals` view (events + `legacy_import` + `manual`) backs every public aggregate read. `player_dungeon_stats` stores only `revision` (its `deaths`/`yeets` columns are dropped by 005), so totals exist in one place. Negative derived totals are refused from the view (`negative_aggregate`). |
 | Aggregate revision granularity | One bump per cell per ingest batch (not per event), per PATCH row, per correction. A never-written cell reports `0`. |
 | PATCH `expectedRevision` | Optional. Absent = legacy last-writer-wins so the current frontend keeps working. Any stale row rejects the whole batch with 409 `{ error: "stale_revision", message, conflicts[] }`. Making it required is a later change once the frontend ships it. |
 | Manual adjustment rows | PATCH always upserts both `death` and `yeet` manual rows (amount may be 0 or negative). Legacy rows are only inserted, never updated by application code (no DB trigger, because testdb splits SQL on `;` lines). |
-| Legacy import | Migration 005 imports only cells with no ledger rows and no events; the same statement is `StatsRepository.ImportLegacyBaseline`. |
+| Legacy import | Migration 005 imports every pre-existing cell as `legacy_import`, verifies derived totals equal the old absolutes (raises otherwise, leaving the columns), then drops the old columns. There is no runtime import path. |
 | Event identity storage | `death_events` stores the observed GUID, canonical instant text, `died_at` (floored to µs), `player_id` at accept time (aggregation does not follow later character reassignment), and the `seasonId` hint. |
 | Fingerprints | Batch: SHA-256 of the raw body bytes. Event: SHA-256 over the contract's immutable tuple with the same length-prefixed encoding as the ID recipes (tag `yeetcraft-event-fingerprint-v1`); `seasonId` hint excluded. |
 | Concurrency | Transaction-scoped advisory locks per `clientEventId` (key = first 8 bytes of the digest), taken in sorted order, so concurrent installations uploading the same death accept it once. |
@@ -222,7 +222,7 @@ Choices the frozen contract and ADRs left open, made while the owner was unavail
 ### Left for Phase 4
 
 - Frontend `expectedRevision` + outbox `stale_revision` handling (in progress separately), then making `expectedRevision` required.
-- Enabling companion writes in production (`COMPANION_API_KEY`) after the frontend change is live, and running migration 005 on the hosted database.
+- Enabling companion writes in production (`COMPANION_API_KEY`) after the frontend change is live, and running migration 005 on the hosted database. Back up first: 005 drops `player_dungeon_stats.deaths/yeets` after its parity check, and a backend without this PR cannot read the new schema, so deploy the backend and migration together.
 - Website read routes and UI for death events, the review queue (`companion_review_items`), and corrections; operator flow to map GUIDs and season bounds.
 - Hosted data setup: real `seasons.starts_at/ends_at`, `dungeons.challenge_map_id`, and `characters.guid` (never committed).
 - Optional: persistent/shared rate limiting if the API runs on more than one instance; Nemesis Boss statistics.

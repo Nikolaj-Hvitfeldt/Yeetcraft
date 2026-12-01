@@ -37,7 +37,7 @@ Handlers depend on a `StatsRepository` interface so unit tests can use fakes wit
 | `characters` | Server-owned WoW character metadata per player |
 | `dungeons` | Canonical dungeon list; nullable unique `challenge_map_id` |
 | `season_dungeons` | Which dungeons belong to a season (+ order) |
-| `player_dungeon_stats` | Aggregate cell per player×season×dungeon: `revision` (ADR 002) plus a derived snapshot of `deaths`/`yeets` |
+| `player_dungeon_stats` | Aggregate cell revision per player×season×dungeon (ADR 002). Stores no totals since migration 005; a cell without a row has revision 0 |
 | `stat_adjustments` | Ledger: immutable `legacy_import` baseline and one replaceable `manual` row per cell × category |
 | `player_dungeon_totals` (view) | Displayed totals = accepted events by category + baseline + manual. Public reads use this |
 | `companion_ingest_batches` | One row per `batchId`: body fingerprint, outcome counts, ordered results for replay |
@@ -49,7 +49,7 @@ Handlers depend on a `StatsRepository` interface so unit tests can use fakes wit
 
 Stats rows FK into `season_dungeons`, so you cannot record stats for a dungeon outside that season. Canonical `death_events` and their correction audit deliberately do **not** cascade: deleting a player, season, or season dungeon link that has ingested history fails instead of erasing it. Full DDL: [`backend/db/schema.sql`](../backend/db/schema.sql).
 
-Security helpers and RPCs live in [`backend/db/migrations/002_functions_and_security.sql`](../backend/db/migrations/002_functions_and_security.sql). App writes go through repository transactions, not PostgREST. `increment_player_dungeon_stats` (002) writes the snapshot directly and bypasses the ledger; the API never calls it and it must not be used after migration 005.
+Security helpers and RPCs live in [`backend/db/migrations/002_functions_and_security.sql`](../backend/db/migrations/002_functions_and_security.sql). App writes go through repository transactions, not PostgREST. Migration 005 drops 002's `increment_player_dungeon_stats`, which wrote the old totals columns.
 
 ## Derived aggregates (ADR 002)
 
@@ -63,14 +63,16 @@ ignored events count toward neither
 
 - `player_dungeon_totals` (view) computes this live; every public aggregate read
   uses it, so JSON shapes are unchanged and cannot drift from the ledger.
-- `player_dungeon_stats` keeps the cell `revision` and a snapshot of the same
-  totals. Every write path (PATCH, ingest, correction) re-derives the snapshot
-  from the view and bumps the revision in the same transaction. Its
-  `deaths/yeets >= 0` CHECK therefore also guards the displayed totals.
+- `player_dungeon_stats` stores only the cell `revision`. Every write path
+  (PATCH, ingest, correction) bumps it in the same transaction and refuses the
+  change (`negative_aggregate`) if the derived totals would go below zero.
+  Totals exist in exactly one place, so nothing can drift.
 - Migration 005 imports every existing `player_dungeon_stats` row as an
-  immutable `legacy_import` baseline, so displayed totals are unchanged at
-  cutover. No runs or timestamps are fabricated. A parity test compares the
-  pre-Phase-3 read SQL with the new reads.
+  immutable `legacy_import` baseline, checks that every cell's derived total
+  equals its old absolute value (and aborts otherwise), then **drops**
+  `player_dungeon_stats.deaths/yeets`. No runs or timestamps are fabricated.
+  Take a backup and apply it as one transaction. An integration test runs the
+  pre-Phase-3 read SQL over the old absolutes and compares it with the new reads.
 
 ## Companion ingest
 
