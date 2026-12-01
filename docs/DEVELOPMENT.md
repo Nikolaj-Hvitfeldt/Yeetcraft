@@ -109,6 +109,9 @@ go build ./cmd/server
 .\scripts\testdb.ps1 prepare
 ```
 
+Frontend lint config is `frontend/eslint.config.js` (ESLint flat config with
+typescript-eslint; there is no `.eslintrc`). It lints `*.ts` and `*.tsx`.
+
 ### README screenshots
 
 The README images live in `docs/assets/screenshots/`. There is no capture

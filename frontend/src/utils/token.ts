@@ -125,7 +125,7 @@ function adoptToken(token: string): void {
  * so a stray link cannot silently replace a working key.
  */
 export function captureTokenFromUrl(): void {
-  let urlToken: string | null = null
+  let urlToken: string | null
   try {
     urlToken = readTokenFromUrl()
   } finally {
