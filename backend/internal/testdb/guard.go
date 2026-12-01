@@ -32,6 +32,9 @@ var applicationTables = []string{
 	"death_event_causes",
 	"companion_review_items",
 	"death_event_corrections",
+	"encounters",
+	"spell_names",
+	"creature_names",
 }
 
 // GuardError indicates a failed test-environment guard.
