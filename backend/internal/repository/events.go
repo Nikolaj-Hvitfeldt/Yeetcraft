@@ -35,7 +35,6 @@ type newDeathEvent struct {
 	SeasonID    string
 	DungeonID   string
 	DiedAt      time.Time
-	BatchID     string
 }
 
 type deathEventState struct {
@@ -78,65 +77,150 @@ func findDeathEventsByClientIDs(ctx context.Context, transaction pgx.Tx, clientE
 	return found, nil
 }
 
-func insertDeathEvent(ctx context.Context, transaction pgx.Tx, event newDeathEvent) (string, error) {
-	var encounterID *int
-	if event.Event.Encounter != nil {
-		encounterID = &event.Event.Encounter.EncounterID
+// insertDeathEvents inserts new canonical events and their causes with two bulk
+// statements and returns client_event_id -> server event id.
+func insertDeathEvents(ctx context.Context, transaction pgx.Tx, batchID string, events []newDeathEvent) (map[string]string, error) {
+	count := len(events)
+	clientEventIDs := make([]string, 0, count)
+	fingerprints := make([]string, 0, count)
+	runIDs := make([]string, 0, count)
+	characterIDs := make([]string, 0, count)
+	playerIDs := make([]string, 0, count)
+	seasonIDs := make([]string, 0, count)
+	dungeonIDs := make([]string, 0, count)
+	guids := make([]string, 0, count)
+	deathInstants := make([]string, 0, count)
+	diedAts := make([]time.Time, 0, count)
+	ordinals := make([]int64, 0, count)
+	encounterIDs := make([]*int32, 0, count)
+	seasonHints := make([]*string, 0, count)
+	for _, event := range events {
+		clientEventIDs = append(clientEventIDs, event.Event.ClientEventID)
+		fingerprints = append(fingerprints, event.Fingerprint)
+		runIDs = append(runIDs, event.RunID)
+		characterIDs = append(characterIDs, event.CharacterID)
+		playerIDs = append(playerIDs, event.PlayerID)
+		seasonIDs = append(seasonIDs, event.SeasonID)
+		dungeonIDs = append(dungeonIDs, event.DungeonID)
+		guids = append(guids, event.Event.CharacterGUID)
+		deathInstants = append(deathInstants, event.Event.DeathInstant)
+		diedAts = append(diedAts, event.DiedAt)
+		ordinals = append(ordinals, event.Event.Ordinal)
+		var encounterID *int32
+		if event.Event.Encounter != nil {
+			value := int32(event.Event.Encounter.EncounterID)
+			encounterID = &value
+		}
+		encounterIDs = append(encounterIDs, encounterID)
+		seasonHints = append(seasonHints, event.Event.Run.SeasonID)
 	}
 
-	var eventID string
-	err := transaction.QueryRow(ctx, `
+	rows, err := transaction.Query(ctx, `
 		insert into death_events (
 			client_event_id, fingerprint, run_id, character_id, player_id, season_id, dungeon_id,
 			character_guid, death_instant, died_at, ordinal, encounter_id, season_hint_id, first_batch_id
 		)
-		values (
-			$1, $2, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7::uuid,
-			$8, $9, $10, $11, $12, $13::uuid, $14::uuid
+		select
+			events.client_event_id,
+			events.fingerprint,
+			events.run_id::uuid,
+			events.character_id::uuid,
+			events.player_id::uuid,
+			events.season_id::uuid,
+			events.dungeon_id::uuid,
+			events.character_guid,
+			events.death_instant,
+			events.died_at,
+			events.ordinal,
+			events.encounter_id,
+			events.season_hint_id::uuid,
+			$14::uuid
+		from unnest(
+			$1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[],
+			$8::text[], $9::text[], $10::timestamptz[], $11::bigint[], $12::int[], $13::text[]
+		) as events(
+			client_event_id, fingerprint, run_id, character_id, player_id, season_id, dungeon_id,
+			character_guid, death_instant, died_at, ordinal, encounter_id, season_hint_id
 		)
-		returning id::text
+		returning client_event_id, id::text
 	`,
-		event.Event.ClientEventID,
-		event.Fingerprint,
-		event.RunID,
-		event.CharacterID,
-		event.PlayerID,
-		event.SeasonID,
-		event.DungeonID,
-		event.Event.CharacterGUID,
-		event.Event.DeathInstant,
-		event.DiedAt,
-		event.Event.Ordinal,
-		encounterID,
-		event.Event.Run.SeasonID,
-		event.BatchID,
-	).Scan(&eventID)
+		clientEventIDs, fingerprints, runIDs, characterIDs, playerIDs, seasonIDs, dungeonIDs,
+		guids, deathInstants, diedAts, ordinals, encounterIDs, seasonHints, batchID,
+	)
 	if err != nil {
-		return "", fmt.Errorf("insert death event: %w", err)
+		return nil, fmt.Errorf("insert death events: %w", err)
 	}
 
-	for _, cause := range event.Event.Causes {
-		if _, err := transaction.Exec(ctx, `
-			insert into death_event_causes (
-				death_event_id, rank, source_type, spell_id, creature_id, environmental_type, amount, overkill, confidence
-			)
-			values ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9)
-		`,
-			eventID,
-			cause.Rank,
-			cause.SourceType,
-			cause.SpellID,
-			cause.CreatureID,
-			cause.EnvironmentalType,
-			cause.Amount,
-			cause.Overkill,
-			cause.Confidence,
-		); err != nil {
-			return "", fmt.Errorf("insert death event cause: %w", err)
+	eventIDs := make(map[string]string, count)
+	for rows.Next() {
+		var clientEventID, eventID string
+		if err := rows.Scan(&clientEventID, &eventID); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan inserted death event: %w", err)
+		}
+		eventIDs[clientEventID] = eventID
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("insert death events: %w", err)
+	}
+
+	causeEventIDs := make([]string, 0)
+	ranks := make([]int32, 0)
+	sourceTypes := make([]string, 0)
+	spellIDs := make([]*int32, 0)
+	creatureIDs := make([]*int32, 0)
+	environmentalTypes := make([]*string, 0)
+	amounts := make([]int64, 0)
+	overkills := make([]int64, 0)
+	confidences := make([]string, 0)
+	for _, event := range events {
+		for _, cause := range event.Event.Causes {
+			causeEventIDs = append(causeEventIDs, eventIDs[event.Event.ClientEventID])
+			ranks = append(ranks, int32(cause.Rank))
+			sourceTypes = append(sourceTypes, cause.SourceType)
+			spellIDs = append(spellIDs, optionalInt32(cause.SpellID))
+			creatureIDs = append(creatureIDs, optionalInt32(cause.CreatureID))
+			environmentalTypes = append(environmentalTypes, cause.EnvironmentalType)
+			amounts = append(amounts, cause.Amount)
+			overkills = append(overkills, cause.Overkill)
+			confidences = append(confidences, cause.Confidence)
 		}
 	}
+	if len(causeEventIDs) == 0 {
+		return eventIDs, nil
+	}
 
-	return eventID, nil
+	if _, err := transaction.Exec(ctx, `
+		insert into death_event_causes (
+			death_event_id, rank, source_type, spell_id, creature_id, environmental_type, amount, overkill, confidence
+		)
+		select
+			causes.death_event_id::uuid,
+			causes.rank,
+			causes.source_type,
+			causes.spell_id,
+			causes.creature_id,
+			causes.environmental_type,
+			causes.amount,
+			causes.overkill,
+			causes.confidence
+		from unnest(
+			$1::text[], $2::int[], $3::text[], $4::int[], $5::int[], $6::text[], $7::bigint[], $8::bigint[], $9::text[]
+		) as causes(death_event_id, rank, source_type, spell_id, creature_id, environmental_type, amount, overkill, confidence)
+	`, causeEventIDs, ranks, sourceTypes, spellIDs, creatureIDs, environmentalTypes, amounts, overkills, confidences); err != nil {
+		return nil, fmt.Errorf("insert death event causes: %w", err)
+	}
+
+	return eventIDs, nil
+}
+
+func optionalInt32(value *int) *int32 {
+	if value == nil {
+		return nil
+	}
+	converted := int32(*value)
+	return &converted
 }
 
 // lockDeathEvent row-locks a canonical event for a correction.

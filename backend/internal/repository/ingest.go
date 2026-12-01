@@ -24,10 +24,13 @@ import (
 //     different fingerprint -> ErrBatchConflict);
 //  2. takes transaction-scoped advisory locks on every clientEventId (sorted), so
 //     concurrent uploads of the same death from several installations serialize;
-//  3. evaluates events in input order: rejected / duplicate / needs_review /
-//     accepted; a changed fingerprint for a known clientEventId aborts the whole
-//     batch with ErrEventIDConflict;
-//  4. refreshes every touched aggregate cell once (revision + 1);
+//  3. prefetches events, review items, characters, dungeons, and season bounds,
+//     then decides every event in memory in input order: rejected / duplicate /
+//     needs_review / accepted; a changed fingerprint for a known clientEventId
+//     aborts the whole batch with ErrEventIDConflict;
+//  4. writes runs, events, causes, and review items with bulk statements (the
+//     round-trip count does not grow with the event count) and refreshes every
+//     touched aggregate cell once (revision + 1);
 //  5. stores ordered results on the batch row.
 // Any error rolls everything back; nothing is acknowledged.
 
@@ -100,8 +103,34 @@ type ingestState struct {
 	characters map[string]characterRef
 	dungeons   map[int]string
 	seasons    seasonCatalog
-	runs       map[string]string
-	touched    map[string]aggregateCell
+}
+
+// plannedAccept is one new canonical event. resultIndexes[0] is the accepted
+// result; later indexes are in-batch duplicates of the same clientEventId.
+type plannedAccept struct {
+	resultIndexes  []int
+	event          companion.Event
+	fingerprint    string
+	character      characterRef
+	dungeonID      string
+	seasonID       string
+	diedAt         time.Time
+	resolvesReview bool
+}
+
+type plannedReview struct {
+	event       companion.Event
+	fingerprint string
+	reasonCode  string
+}
+
+// ingestPlan is decided in memory from prefetched state, then written in bulk.
+type ingestPlan struct {
+	results     []IngestEventResult
+	accepts     []*plannedAccept
+	acceptsByID map[string]*plannedAccept
+	reviews     []*plannedReview
+	reviewsByID map[string]*plannedReview
 }
 
 func (ingestRepository IngestRepository) IngestBatch(ctx context.Context, batch companion.Batch) (IngestBatchResult, error) {
@@ -135,27 +164,16 @@ func (ingestRepository IngestRepository) IngestBatch(ctx context.Context, batch 
 		return IngestBatchResult{}, err
 	}
 
-	results := make([]IngestEventResult, 0, len(batch.Events))
-	for _, event := range batch.Events {
-		eventResult, err := state.processEvent(ctx, transaction, event)
-		if err != nil {
-			return IngestBatchResult{}, err
-		}
-		results = append(results, eventResult)
+	plan, err := state.plan()
+	if err != nil {
+		return IngestBatchResult{}, err
 	}
 
-	cells := make([]aggregateCell, 0, len(state.touched))
-	for _, cell := range state.touched {
-		cells = append(cells, cell)
-	}
-	sortCells(cells)
-	for _, cell := range cells {
-		if _, err := refreshAggregateCell(ctx, transaction, cell); err != nil {
-			return IngestBatchResult{}, err
-		}
+	if err := writeIngestPlan(ctx, transaction, batch.BatchID, plan); err != nil {
+		return IngestBatchResult{}, err
 	}
 
-	result := IngestBatchResult{BatchID: batch.BatchID, Results: results}
+	result := IngestBatchResult{BatchID: batch.BatchID, Results: plan.results}
 	if err := storeBatchResults(ctx, transaction, result); err != nil {
 		return IngestBatchResult{}, err
 	}
@@ -306,85 +324,98 @@ func prepareIngestState(ctx context.Context, transaction pgx.Tx, batch companion
 		characters: characters,
 		dungeons:   dungeons,
 		seasons:    seasons,
-		runs:       make(map[string]string),
-		touched:    make(map[string]aggregateCell),
 	}, nil
 }
 
-func (state *ingestState) processEvent(ctx context.Context, transaction pgx.Tx, event companion.Event) (IngestEventResult, error) {
-	result := IngestEventResult{ClientEventID: event.ClientEventID}
-
-	if code := companion.ValidateEventSemantics(event); code != "" {
-		result.Outcome = OutcomeRejected
-		result.Code = code
-		return result, nil
+// plan evaluates every event in input order without touching the database.
+func (state *ingestState) plan() (*ingestPlan, error) {
+	plan := &ingestPlan{
+		results:     make([]IngestEventResult, len(state.batch.Events)),
+		acceptsByID: make(map[string]*plannedAccept),
+		reviewsByID: make(map[string]*plannedReview),
 	}
 
-	fingerprint := companion.EventFingerprint(event)
+	for index, event := range state.batch.Events {
+		result := IngestEventResult{ClientEventID: event.ClientEventID}
 
-	if existing, found := state.events[event.ClientEventID]; found {
-		if existing.Fingerprint != fingerprint {
-			return IngestEventResult{}, ErrEventIDConflict
+		if code := companion.ValidateEventSemantics(event); code != "" {
+			result.Outcome = OutcomeRejected
+			result.Code = code
+			plan.results[index] = result
+			continue
 		}
-		serverEventID := existing.ID
-		result.Outcome = OutcomeDuplicate
-		result.Code = OutcomeDuplicate
-		result.ServerEventID = &serverEventID
-		return result, nil
-	}
 
-	review, inReview := state.reviews[event.ClientEventID]
-	if inReview && review.Fingerprint != fingerprint {
-		return IngestEventResult{}, ErrEventIDConflict
-	}
+		fingerprint := companion.EventFingerprint(event)
 
-	runID, startedAt, err := state.ensureRun(ctx, transaction, event.Run)
-	if err != nil {
-		return IngestEventResult{}, err
-	}
-
-	character, dungeonID, seasonID, reviewCode := state.resolve(event, startedAt)
-	if reviewCode != "" {
-		if err := upsertReviewItem(ctx, transaction, event, fingerprint, runID, reviewCode, state.batch.BatchID); err != nil {
-			return IngestEventResult{}, err
+		if existing, found := state.events[event.ClientEventID]; found {
+			if existing.Fingerprint != fingerprint {
+				return nil, ErrEventIDConflict
+			}
+			serverEventID := existing.ID
+			result.Outcome = OutcomeDuplicate
+			result.Code = OutcomeDuplicate
+			result.ServerEventID = &serverEventID
+			plan.results[index] = result
+			continue
 		}
-		state.reviews[event.ClientEventID] = reviewItemRef{Fingerprint: fingerprint}
-		result.Outcome = OutcomeNeedsReview
-		result.Code = reviewCode
-		return result, nil
-	}
 
-	diedAt, _ := companion.ParseCanonicalInstant(event.DeathInstant)
-	eventID, err := insertDeathEvent(ctx, transaction, newDeathEvent{
-		Event:       event,
-		Fingerprint: fingerprint,
-		RunID:       runID,
-		CharacterID: character.ID,
-		PlayerID:    character.PlayerID,
-		SeasonID:    seasonID,
-		DungeonID:   dungeonID,
-		DiedAt:      toDatabasePrecision(diedAt),
-		BatchID:     state.batch.BatchID,
-	})
-	if err != nil {
-		return IngestEventResult{}, err
-	}
-
-	if inReview {
-		if err := resolveReviewItem(ctx, transaction, event.ClientEventID, eventID, state.batch.BatchID); err != nil {
-			return IngestEventResult{}, err
+		if accept, planned := plan.acceptsByID[event.ClientEventID]; planned {
+			if accept.fingerprint != fingerprint {
+				return nil, ErrEventIDConflict
+			}
+			accept.resultIndexes = append(accept.resultIndexes, index)
+			result.Outcome = OutcomeDuplicate
+			result.Code = OutcomeDuplicate
+			plan.results[index] = result
+			continue
 		}
-		delete(state.reviews, event.ClientEventID)
+
+		storedReview, inStoredReview := state.reviews[event.ClientEventID]
+		if inStoredReview && storedReview.Fingerprint != fingerprint {
+			return nil, ErrEventIDConflict
+		}
+
+		if review, planned := plan.reviewsByID[event.ClientEventID]; planned {
+			if review.fingerprint != fingerprint {
+				return nil, ErrEventIDConflict
+			}
+			result.Outcome = OutcomeNeedsReview
+			result.Code = review.reasonCode
+			plan.results[index] = result
+			continue
+		}
+
+		startedAt, _ := companion.ParseCanonicalInstant(event.Run.ChallengeModeStartInstant)
+		character, dungeonID, seasonID, reviewCode := state.resolve(event, toDatabasePrecision(startedAt))
+		if reviewCode != "" {
+			review := &plannedReview{event: event, fingerprint: fingerprint, reasonCode: reviewCode}
+			plan.reviews = append(plan.reviews, review)
+			plan.reviewsByID[event.ClientEventID] = review
+			result.Outcome = OutcomeNeedsReview
+			result.Code = reviewCode
+			plan.results[index] = result
+			continue
+		}
+
+		diedAt, _ := companion.ParseCanonicalInstant(event.DeathInstant)
+		accept := &plannedAccept{
+			resultIndexes:  []int{index},
+			event:          event,
+			fingerprint:    fingerprint,
+			character:      character,
+			dungeonID:      dungeonID,
+			seasonID:       seasonID,
+			diedAt:         toDatabasePrecision(diedAt),
+			resolvesReview: inStoredReview,
+		}
+		plan.accepts = append(plan.accepts, accept)
+		plan.acceptsByID[event.ClientEventID] = accept
+		result.Outcome = OutcomeAccepted
+		result.Code = OutcomeAccepted
+		plan.results[index] = result
 	}
 
-	state.events[event.ClientEventID] = deathEventRef{ID: eventID, Fingerprint: fingerprint}
-	cell := aggregateCell{PlayerID: character.PlayerID, SeasonID: seasonID, DungeonID: dungeonID}
-	state.touched[cell.key()] = cell
-
-	result.Outcome = OutcomeAccepted
-	result.Code = OutcomeAccepted
-	result.ServerEventID = &eventID
-	return result, nil
+	return plan, nil
 }
 
 // resolve applies GUID, challenge map, and season resolution in that precedence.
@@ -407,37 +438,154 @@ func (state *ingestState) resolve(event companion.Event, startedAt time.Time) (c
 	return character, dungeonID, seasonID, ""
 }
 
-func (state *ingestState) ensureRun(ctx context.Context, transaction pgx.Tx, run companion.Run) (string, time.Time, error) {
-	startedAt, _ := companion.ParseCanonicalInstant(run.ChallengeModeStartInstant)
-	startedAt = toDatabasePrecision(startedAt)
+// writeIngestPlan persists a plan with a constant number of bulk statements plus
+// one refresh per touched aggregate cell, independent of the event count.
+func writeIngestPlan(ctx context.Context, transaction pgx.Tx, batchID string, plan *ingestPlan) error {
+	runs := make([]companion.Run, 0, len(plan.accepts)+len(plan.reviews))
+	for _, accept := range plan.accepts {
+		runs = append(runs, accept.event.Run)
+	}
+	for _, review := range plan.reviews {
+		runs = append(runs, review.event.Run)
+	}
+	runIDs, err := ensureRuns(ctx, transaction, runs)
+	if err != nil {
+		return err
+	}
 
-	if runID, cached := state.runs[run.ClientRunID]; cached {
-		return runID, startedAt, nil
+	if len(plan.accepts) > 0 {
+		newEvents := make([]newDeathEvent, 0, len(plan.accepts))
+		for _, accept := range plan.accepts {
+			newEvents = append(newEvents, newDeathEvent{
+				Event:       accept.event,
+				Fingerprint: accept.fingerprint,
+				RunID:       runIDs[accept.event.Run.ClientRunID],
+				CharacterID: accept.character.ID,
+				PlayerID:    accept.character.PlayerID,
+				SeasonID:    accept.seasonID,
+				DungeonID:   accept.dungeonID,
+				DiedAt:      accept.diedAt,
+			})
+		}
+		eventIDs, err := insertDeathEvents(ctx, transaction, batchID, newEvents)
+		if err != nil {
+			return err
+		}
+
+		resolvedClientIDs := make([]string, 0)
+		resolvedEventIDs := make([]string, 0)
+		for _, accept := range plan.accepts {
+			eventID, found := eventIDs[accept.event.ClientEventID]
+			if !found {
+				return fmt.Errorf("insert death events: missing id for %s", accept.event.ClientEventID)
+			}
+			for _, resultIndex := range accept.resultIndexes {
+				serverEventID := eventID
+				plan.results[resultIndex].ServerEventID = &serverEventID
+			}
+			if accept.resolvesReview {
+				resolvedClientIDs = append(resolvedClientIDs, accept.event.ClientEventID)
+				resolvedEventIDs = append(resolvedEventIDs, eventID)
+			}
+		}
+
+		if err := resolveReviewItems(ctx, transaction, batchID, resolvedClientIDs, resolvedEventIDs); err != nil {
+			return err
+		}
+	}
+
+	if err := upsertReviewItems(ctx, transaction, batchID, plan.reviews, runIDs); err != nil {
+		return err
+	}
+
+	touched := make(map[string]aggregateCell)
+	for _, accept := range plan.accepts {
+		cell := aggregateCell{PlayerID: accept.character.PlayerID, SeasonID: accept.seasonID, DungeonID: accept.dungeonID}
+		touched[cell.key()] = cell
+	}
+	cells := make([]aggregateCell, 0, len(touched))
+	for _, cell := range touched {
+		cells = append(cells, cell)
+	}
+	sortCells(cells)
+	for _, cell := range cells {
+		if _, err := refreshAggregateCell(ctx, transaction, cell); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// ensureRuns inserts missing runs in client_run_id order (stable lock order across
+// concurrent batches) and returns client_run_id -> id.
+func ensureRuns(ctx context.Context, transaction pgx.Tx, runs []companion.Run) (map[string]string, error) {
+	unique := make(map[string]companion.Run, len(runs))
+	for _, run := range runs {
+		unique[run.ClientRunID] = run
+	}
+	if len(unique) == 0 {
+		return map[string]string{}, nil
+	}
+
+	clientRunIDs := make([]string, 0, len(unique))
+	for clientRunID := range unique {
+		clientRunIDs = append(clientRunIDs, clientRunID)
+	}
+	sort.Strings(clientRunIDs)
+
+	startInstants := make([]string, 0, len(clientRunIDs))
+	startedAts := make([]time.Time, 0, len(clientRunIDs))
+	mapIDs := make([]int32, 0, len(clientRunIDs))
+	keystoneLevels := make([]int32, 0, len(clientRunIDs))
+	for _, clientRunID := range clientRunIDs {
+		run := unique[clientRunID]
+		startedAt, _ := companion.ParseCanonicalInstant(run.ChallengeModeStartInstant)
+		startInstants = append(startInstants, run.ChallengeModeStartInstant)
+		startedAts = append(startedAts, toDatabasePrecision(startedAt))
+		mapIDs = append(mapIDs, int32(run.ChallengeMapID))
+		keystoneLevels = append(keystoneLevels, int32(run.KeystoneLevel))
 	}
 
 	if _, err := transaction.Exec(ctx, `
 		insert into companion_runs (
 			client_run_id, challenge_mode_start_instant, challenge_mode_started_at, challenge_map_id, keystone_level
 		)
-		values ($1, $2, $3, $4, $5)
+		select runs.client_run_id, runs.start_instant, runs.started_at, runs.map_id, runs.keystone_level
+		from unnest($1::text[], $2::text[], $3::timestamptz[], $4::int[], $5::int[])
+			with ordinality as runs(client_run_id, start_instant, started_at, map_id, keystone_level, position)
+		order by runs.position
 		on conflict (client_run_id) do nothing
-	`, run.ClientRunID, run.ChallengeModeStartInstant, startedAt, run.ChallengeMapID, run.KeystoneLevel); err != nil {
-		return "", time.Time{}, fmt.Errorf("insert companion run: %w", err)
+	`, clientRunIDs, startInstants, startedAts, mapIDs, keystoneLevels); err != nil {
+		return nil, fmt.Errorf("insert companion runs: %w", err)
 	}
 
-	var runID string
-	if err := transaction.QueryRow(ctx, `
-		select id::text from companion_runs where client_run_id = $1
-	`, run.ClientRunID).Scan(&runID); err != nil {
-		return "", time.Time{}, fmt.Errorf("load companion run: %w", err)
+	rows, err := transaction.Query(ctx, `
+		select client_run_id, id::text from companion_runs where client_run_id = any($1::text[])
+	`, clientRunIDs)
+	if err != nil {
+		return nil, fmt.Errorf("load companion runs: %w", err)
+	}
+	defer rows.Close()
+
+	runIDs := make(map[string]string, len(clientRunIDs))
+	for rows.Next() {
+		var clientRunID, runID string
+		if err := rows.Scan(&clientRunID, &runID); err != nil {
+			return nil, fmt.Errorf("scan companion run: %w", err)
+		}
+		runIDs[clientRunID] = runID
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate companion runs: %w", err)
+	}
+	if len(runIDs) != len(clientRunIDs) {
+		return nil, fmt.Errorf("load companion runs: expected %d, got %d", len(clientRunIDs), len(runIDs))
 	}
 
-	state.runs[run.ClientRunID] = runID
-	return runID, startedAt, nil
+	return runIDs, nil
 }
 
-// toDatabasePrecision floors to microseconds (PostgreSQL timestamptz precision).
-// Flooring preserves [starts_at, ends_at) membership for microsecond-precise bounds.
 func toDatabasePrecision(instant time.Time) time.Time {
 	return instant.UTC().Truncate(time.Microsecond)
 }
@@ -524,48 +672,81 @@ func findDungeonsByChallengeMapID(ctx context.Context, transaction pgx.Tx, mapID
 	return found, nil
 }
 
-func upsertReviewItem(
+// upsertReviewItems quarantines needs_review events in one statement. reviews are
+// already unique per clientEventId (required by ON CONFLICT DO UPDATE).
+func upsertReviewItems(
 	ctx context.Context,
 	transaction pgx.Tx,
-	event companion.Event,
-	fingerprint string,
-	runID string,
-	reasonCode string,
 	batchID string,
+	reviews []*plannedReview,
+	runIDs map[string]string,
 ) error {
-	payload, err := json.Marshal(event)
-	if err != nil {
-		return fmt.Errorf("encode review payload: %w", err)
+	if len(reviews) == 0 {
+		return nil
+	}
+
+	clientEventIDs := make([]string, 0, len(reviews))
+	fingerprints := make([]string, 0, len(reviews))
+	reviewRunIDs := make([]string, 0, len(reviews))
+	guids := make([]string, 0, len(reviews))
+	reasonCodes := make([]string, 0, len(reviews))
+	payloads := make([]string, 0, len(reviews))
+	for _, review := range reviews {
+		payload, err := json.Marshal(review.event)
+		if err != nil {
+			return fmt.Errorf("encode review payload: %w", err)
+		}
+		clientEventIDs = append(clientEventIDs, review.event.ClientEventID)
+		fingerprints = append(fingerprints, review.fingerprint)
+		reviewRunIDs = append(reviewRunIDs, runIDs[review.event.Run.ClientRunID])
+		guids = append(guids, review.event.CharacterGUID)
+		reasonCodes = append(reasonCodes, review.reasonCode)
+		payloads = append(payloads, string(payload))
 	}
 
 	if _, err := transaction.Exec(ctx, `
 		insert into companion_review_items (
 			client_event_id, fingerprint, run_id, character_guid, reason_code, event_payload, first_batch_id, last_batch_id
 		)
-		values ($1, $2, $3::uuid, $4, $5, $6::jsonb, $7::uuid, $7::uuid)
+		select
+			items.client_event_id,
+			items.fingerprint,
+			items.run_id::uuid,
+			items.character_guid,
+			items.reason_code,
+			items.event_payload::jsonb,
+			$7::uuid,
+			$7::uuid
+		from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[])
+			as items(client_event_id, fingerprint, run_id, character_guid, reason_code, event_payload)
 		on conflict (client_event_id) do update set
 			reason_code = excluded.reason_code,
 			last_batch_id = excluded.last_batch_id,
 			status = 'open',
 			resolved_death_event_id = null,
 			updated_at = now()
-	`, event.ClientEventID, fingerprint, runID, event.CharacterGUID, reasonCode, string(payload), batchID); err != nil {
-		return fmt.Errorf("upsert review item: %w", err)
+	`, clientEventIDs, fingerprints, reviewRunIDs, guids, reasonCodes, payloads, batchID); err != nil {
+		return fmt.Errorf("upsert review items: %w", err)
 	}
 
 	return nil
 }
 
-func resolveReviewItem(ctx context.Context, transaction pgx.Tx, clientEventID string, eventID string, batchID string) error {
+func resolveReviewItems(ctx context.Context, transaction pgx.Tx, batchID string, clientEventIDs []string, eventIDs []string) error {
+	if len(clientEventIDs) == 0 {
+		return nil
+	}
+
 	if _, err := transaction.Exec(ctx, `
-		update companion_review_items
+		update companion_review_items items
 		set status = 'resolved',
-			resolved_death_event_id = $2::uuid,
+			resolved_death_event_id = resolved.event_id::uuid,
 			last_batch_id = $3::uuid,
 			updated_at = now()
-		where client_event_id = $1
-	`, clientEventID, eventID, batchID); err != nil {
-		return fmt.Errorf("resolve review item: %w", err)
+		from unnest($1::text[], $2::text[]) as resolved(client_event_id, event_id)
+		where items.client_event_id = resolved.client_event_id
+	`, clientEventIDs, eventIDs, batchID); err != nil {
+		return fmt.Errorf("resolve review items: %w", err)
 	}
 
 	return nil

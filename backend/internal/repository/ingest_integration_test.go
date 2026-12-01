@@ -539,3 +539,70 @@ func TestIngestConcurrentInstallationsCountEachDeathOnce(t *testing.T) {
 	}
 	requireNoDrift(t, ctx)
 }
+
+func TestIngestFullBatchUsesBulkWrites(t *testing.T) {
+	ctx := setupIntegrationTest(t)
+
+	events := make([]companion.Event, 0, companion.MaxEvents)
+	for index := 0; index < companion.MaxEvents; index++ {
+		guid := sebGUID
+		if index%2 == 1 {
+			guid = martinGUID
+		}
+		events = append(events, makeEvent(eventSpec{
+			guid:    guid,
+			start:   ingestOtherStart,
+			death:   fmt.Sprintf("2025-03-02T21:%02d:%02d.000000000Z", index/60, index%60),
+			ordinal: int64(index % 3),
+			causes:  meleeCause(int64(index)),
+		}))
+	}
+	result := ingest(t, ctx, buildBatch(t, batchID(400), events...))
+	for index, eventResult := range result.Results {
+		if eventResult.Outcome != OutcomeAccepted || eventResult.ServerEventID == nil {
+			t.Fatalf("event %d: expected accepted with id, got %#v", index, eventResult)
+		}
+	}
+
+	if count := countRows(t, ctx, `select count(*)::int from death_events`); count != companion.MaxEvents {
+		t.Fatalf("expected %d events, got %d", companion.MaxEvents, count)
+	}
+	if count := countRows(t, ctx, `select count(*)::int from death_event_causes`); count != companion.MaxEvents {
+		t.Fatalf("expected %d causes, got %d", companion.MaxEvents, count)
+	}
+	if seb := readCell(t, ctx, testdb.PlayerSebID, testdb.SeasonID, testdb.DungeonAlphaID); seb.Deaths != 3+250 || seb.Revision != 1 {
+		t.Fatalf("expected seb alpha 3+250 deaths at revision 1, got %#v", seb)
+	}
+	requireNoDrift(t, ctx)
+}
+
+func TestCanonicalEventsBlockCascadingDeletes(t *testing.T) {
+	ctx := setupIntegrationTest(t)
+
+	accepted := ingest(t, ctx, buildBatch(t, batchID(401), makeEvent(eventSpec{guid: nikoGUID, death: "2025-03-01T23:00:00.000000000Z"})))
+	if _, err := NewCorrectionsRepository(integrationClient.Pool()).ApplyCorrection(ctx, CorrectionRequest{
+		DeathEventID: *accepted.Results[0].ServerEventID, IdempotencyKey: "00000000-0000-4000-8000-00000000d001",
+		Actor: "website-operator", ExpectedEventRevision: 1, ToCategory: CategoryYeet,
+	}); err != nil {
+		t.Fatalf("correction: %v", err)
+	}
+
+	for name, statement := range map[string]string{
+		"season dungeon link": `delete from season_dungeons where season_id = '` + testdb.SeasonID + `'::uuid and dungeon_id = '` + testdb.DungeonAlphaID + `'::uuid`,
+		"season":              `delete from seasons where id = '` + testdb.SeasonID + `'::uuid`,
+		"player":              `delete from players where id = '` + testdb.PlayerNikoID + `'::uuid`,
+		"death event":         `delete from death_events where id = '` + *accepted.Results[0].ServerEventID + `'::uuid`,
+	} {
+		_, err := integrationClient.Pool().Exec(ctx, statement)
+		if !isPostgresCode(err, "23503") {
+			t.Fatalf("deleting a %s with ingested history must fail with 23503, got %v", name, err)
+		}
+	}
+
+	if events := countRows(t, ctx, `select count(*)::int from death_events`); events != 1 {
+		t.Fatalf("expected the event to survive, got %d", events)
+	}
+	if audits := countRows(t, ctx, `select count(*)::int from death_event_corrections`); audits != 1 {
+		t.Fatalf("expected the audit row to survive, got %d", audits)
+	}
+}
