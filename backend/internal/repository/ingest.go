@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -20,17 +21,19 @@ import (
 // Companion ingest (CONTRACT.md "Batch idempotency" / "Acknowledgement semantics").
 //
 // The envelope is already structurally valid. One database transaction:
+//  0. takes the review resolution lock shared (see lockReviewResolution);
 //  1. claims batchId with the body fingerprint (replay -> stored results,
 //     different fingerprint -> ErrBatchConflict);
 //  2. takes transaction-scoped advisory locks on every clientEventId (sorted), so
 //     concurrent uploads of the same death from several installations serialize;
-//  3. prefetches events, review items, characters, dungeons, and season bounds,
-//     then decides every event in memory in input order: rejected / duplicate /
-//     needs_review / accepted; a changed fingerprint for a known clientEventId
-//     aborts the whole batch with ErrEventIDConflict;
-//  4. writes runs, events, causes, and review items with bulk statements (the
-//     round-trip count does not grow with the event count) and refreshes every
-//     touched aggregate cell once (revision + 1);
+//  3. prefetches events, review items (any status), characters, dungeons, and
+//     season bounds, then decides every event in memory in input order: rejected /
+//     duplicate / needs_review / accepted; a changed fingerprint for a known
+//     clientEventId aborts the whole batch with ErrEventIDConflict;
+//  4. locks every touched aggregate cell (sorted), writes runs, events, causes,
+//     and review items with bulk statements (the round-trip count does not grow
+//     with the event count), logs near-duplicate deaths from a second
+//     installation, and refreshes every touched cell once (revision + 1);
 //  5. stores ordered results on the batch row.
 // Any error rolls everything back; nothing is acknowledged.
 
@@ -143,6 +146,10 @@ func (ingestRepository IngestRepository) IngestBatch(ctx context.Context, batch 
 		return IngestBatchResult{}, fmt.Errorf("begin ingest transaction: %w", err)
 	}
 	defer transaction.Rollback(ctx)
+
+	if err := lockReviewResolution(ctx, transaction, false); err != nil {
+		return IngestBatchResult{}, err
+	}
 
 	claimed, err := claimBatch(ctx, transaction, batch)
 	if err != nil {
@@ -266,7 +273,67 @@ func advisoryLockKey(clientEventID string) int64 {
 	return int64(binary.BigEndian.Uint64(decoded))
 }
 
+// reviewResolutionLockClass / reviewResolutionLockID name one advisory lock (the
+// two-int key space, separate from the bigint clientEventId locks) that orders
+// ingest against review assignments. Ingest and reprocess take it shared, so they
+// never wait on each other. AssignReviewCharacter / AssignReviewDungeon take it
+// exclusive while they set a GUID or challenge map id and re-evaluate the held
+// items, so an ingest that read the characters/dungeons maps before the assign
+// committed cannot then quarantine a new unknown_character / unmapped_challenge_map
+// item for that GUID or map. Every path takes it first, before any clientEventId
+// lock or row lock, so the lock order stays acyclic.
+const (
+	reviewResolutionLockClass int32 = 0x59435246 // "YCRF"
+	reviewResolutionLockID    int32 = 1
+)
+
+func lockReviewResolution(ctx context.Context, transaction pgx.Tx, exclusive bool) error {
+	query := `select pg_advisory_xact_lock_shared($1::int, $2::int)`
+	if exclusive {
+		query = `select pg_advisory_xact_lock($1::int, $2::int)`
+	}
+	if _, err := transaction.Exec(ctx, query, reviewResolutionLockClass, reviewResolutionLockID); err != nil {
+		return fmt.Errorf("lock review resolution: %w", err)
+	}
+	return nil
+}
+
+// lockClientEvents takes transaction-scoped advisory locks on every distinct
+// clientEventId in sorted key order, so concurrent uploads of the same death from
+// several installations serialize without deadlocking.
+func lockClientEvents(ctx context.Context, transaction pgx.Tx, events []companion.Event) error {
+	seen := make(map[string]struct{}, len(events))
+	lockKeys := make([]int64, 0, len(events))
+	for _, event := range events {
+		if _, duplicate := seen[event.ClientEventID]; duplicate {
+			continue
+		}
+		seen[event.ClientEventID] = struct{}{}
+		lockKeys = append(lockKeys, advisoryLockKey(event.ClientEventID))
+	}
+	sort.Slice(lockKeys, func(left, right int) bool { return lockKeys[left] < lockKeys[right] })
+	if _, err := transaction.Exec(ctx, `
+		select count(pg_advisory_xact_lock(lock_key))
+		from unnest($1::bigint[]) as lock_key
+	`, lockKeys); err != nil {
+		return fmt.Errorf("lock ingest events: %w", err)
+	}
+	return nil
+}
+
+// prepareIngestState locks the batch's clientEventIds, then prefetches everything
+// the planner needs. The caller already holds the review resolution lock.
 func prepareIngestState(ctx context.Context, transaction pgx.Tx, batch companion.Batch) (*ingestState, error) {
+	if err := lockClientEvents(ctx, transaction, batch.Events); err != nil {
+		return nil, err
+	}
+	return loadIngestState(ctx, transaction, batch)
+}
+
+// loadIngestState prefetches stored events and review items (by clientEventId),
+// characters (by GUID), dungeons (by challenge map id), and the season catalog.
+// The clientEventIds must already be locked.
+func loadIngestState(ctx context.Context, transaction pgx.Tx, batch companion.Batch) (*ingestState, error) {
 	clientEventIDs := make([]string, 0, len(batch.Events))
 	guids := make([]string, 0, len(batch.Events))
 	mapIDs := make([]int, 0, len(batch.Events))
@@ -278,18 +345,6 @@ func prepareIngestState(ctx context.Context, transaction pgx.Tx, batch companion
 		}
 		guids = append(guids, event.CharacterGUID)
 		mapIDs = append(mapIDs, event.Run.ChallengeMapID)
-	}
-
-	lockKeys := make([]int64, 0, len(clientEventIDs))
-	for _, clientEventID := range clientEventIDs {
-		lockKeys = append(lockKeys, advisoryLockKey(clientEventID))
-	}
-	sort.Slice(lockKeys, func(left, right int) bool { return lockKeys[left] < lockKeys[right] })
-	if _, err := transaction.Exec(ctx, `
-		select count(pg_advisory_xact_lock(lock_key))
-		from unnest($1::bigint[]) as lock_key
-	`, lockKeys); err != nil {
-		return nil, fmt.Errorf("lock ingest events: %w", err)
 	}
 
 	events, err := findDeathEventsByClientIDs(ctx, transaction, clientEventIDs)
@@ -453,6 +508,23 @@ func writeIngestPlan(ctx context.Context, transaction pgx.Tx, batchID string, pl
 		return err
 	}
 
+	// Lock every touched cell (sorted, the PATCH and correction order) before any
+	// event is inserted, so the refresh below reads totals that no concurrent PATCH
+	// can still change, and its returned StatRow is current.
+	touched := make(map[string]aggregateCell)
+	for _, accept := range plan.accepts {
+		cell := aggregateCell{PlayerID: accept.character.PlayerID, SeasonID: accept.seasonID, DungeonID: accept.dungeonID}
+		touched[cell.key()] = cell
+	}
+	cells := make([]aggregateCell, 0, len(touched))
+	for _, cell := range touched {
+		cells = append(cells, cell)
+	}
+	sortCells(cells)
+	if err := lockAggregateCells(ctx, transaction, cells); err != nil {
+		return err
+	}
+
 	if len(plan.accepts) > 0 {
 		newEvents := make([]newDeathEvent, 0, len(plan.accepts))
 		for _, accept := range plan.accepts {
@@ -492,22 +564,20 @@ func writeIngestPlan(ctx context.Context, transaction pgx.Tx, batchID string, pl
 		if err := resolveReviewItems(ctx, transaction, batchID, resolvedClientIDs, resolvedEventIDs); err != nil {
 			return err
 		}
+
+		newEventIDs := make([]string, 0, len(eventIDs))
+		for _, eventID := range eventIDs {
+			newEventIDs = append(newEventIDs, eventID)
+		}
+		if err := reportNearDuplicateDeaths(ctx, transaction, newEventIDs); err != nil {
+			return err
+		}
 	}
 
 	if err := upsertReviewItems(ctx, transaction, batchID, plan.reviews, runIDs); err != nil {
 		return err
 	}
 
-	touched := make(map[string]aggregateCell)
-	for _, accept := range plan.accepts {
-		cell := aggregateCell{PlayerID: accept.character.PlayerID, SeasonID: accept.seasonID, DungeonID: accept.dungeonID}
-		touched[cell.key()] = cell
-	}
-	cells := make([]aggregateCell, 0, len(touched))
-	for _, cell := range touched {
-		cells = append(cells, cell)
-	}
-	sortCells(cells)
 	for _, cell := range cells {
 		if _, err := refreshAggregateCell(ctx, transaction, cell); err != nil {
 			return err
@@ -590,12 +660,82 @@ func toDatabasePrecision(instant time.Time) time.Time {
 	return instant.UTC().Truncate(time.Microsecond)
 }
 
+// nearDuplicateWindow bounds the near-duplicate report: run starts and deaths this
+// close together on the same character and dungeon look like one death seen by two
+// installations (two clocks give two clientRunIds, so the ids do not dedupe).
+const nearDuplicateWindow = "5 seconds"
+
+// logNearDuplicate is the sink for near-duplicate reports; tests replace it.
+var logNearDuplicate = log.Printf
+
+// reportNearDuplicateDeaths logs, without GUIDs or names, every newly accepted
+// event that has an earlier canonical event for the same character and dungeon in
+// a different run whose map, keystone level, and start instant match within
+// nearDuplicateWindow, and whose death is within the same window. Detection only:
+// both events stay accepted. Yeetcraft's rule is one installation per tracked
+// character; this line is how an editor notices that rule being broken and fixes
+// the copy on the Review page (reclassify it as ignored). Concurrent uploads that
+// commit at the same time cannot see each other and are not reported.
+func reportNearDuplicateDeaths(ctx context.Context, transaction pgx.Tx, newEventIDs []string) error {
+	if len(newEventIDs) == 0 {
+		return nil
+	}
+
+	rows, err := transaction.Query(ctx, `
+		select
+			new_events.id::text,
+			existing.id::text,
+			new_events.dungeon_id::text,
+			round(extract(epoch from (new_events.died_at - existing.died_at)) * 1000)::bigint
+		from death_events new_events
+		join companion_runs new_runs on new_runs.id = new_events.run_id
+		join death_events existing
+			on existing.character_id = new_events.character_id
+			and existing.dungeon_id = new_events.dungeon_id
+			and existing.run_id <> new_events.run_id
+			and existing.died_at between new_events.died_at - $2::interval and new_events.died_at + $2::interval
+			and not (existing.id = any($1::uuid[]))
+		join companion_runs existing_runs
+			on existing_runs.id = existing.run_id
+			and existing_runs.challenge_map_id = new_runs.challenge_map_id
+			and existing_runs.keystone_level = new_runs.keystone_level
+			and existing_runs.challenge_mode_started_at
+				between new_runs.challenge_mode_started_at - $2::interval and new_runs.challenge_mode_started_at + $2::interval
+		where new_events.id = any($1::uuid[])
+		order by new_events.id, existing.id
+	`, newEventIDs, nearDuplicateWindow)
+	if err != nil {
+		return fmt.Errorf("find near-duplicate deaths: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var newEventID, existingEventID, dungeonID string
+		var deltaMilliseconds int64
+		if err := rows.Scan(&newEventID, &existingEventID, &dungeonID, &deltaMilliseconds); err != nil {
+			return fmt.Errorf("scan near-duplicate death: %w", err)
+		}
+		logNearDuplicate(
+			"companion ingest: possible duplicate death from a second installation: event %s is %dms from event %s "+
+				"(same character, dungeon %s, matching run started within %s); each character should be tracked by one installation",
+			newEventID, deltaMilliseconds, existingEventID, dungeonID, nearDuplicateWindow,
+		)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate near-duplicate deaths: %w", err)
+	}
+
+	return nil
+}
+
+// findReviewItems loads review items in any status: a resolved item still pins its
+// clientEventId to the fingerprint it was first quarantined with, so a re-upload
+// with a different fingerprint is ErrEventIDConflict, never a silent reopen.
 func findReviewItems(ctx context.Context, transaction pgx.Tx, clientEventIDs []string) (map[string]reviewItemRef, error) {
 	rows, err := transaction.Query(ctx, `
 		select client_event_id, fingerprint
 		from companion_review_items
 		where client_event_id = any($1::text[])
-			and status = 'open'
 	`, clientEventIDs)
 	if err != nil {
 		return nil, fmt.Errorf("find review items: %w", err)
@@ -704,7 +844,7 @@ func upsertReviewItems(
 		payloads = append(payloads, string(payload))
 	}
 
-	if _, err := transaction.Exec(ctx, `
+	tag, err := transaction.Exec(ctx, `
 		insert into companion_review_items (
 			client_event_id, fingerprint, run_id, character_guid, reason_code, event_payload, first_batch_id, last_batch_id
 		)
@@ -725,8 +865,15 @@ func upsertReviewItems(
 			status = 'open',
 			resolved_death_event_id = null,
 			updated_at = now()
-	`, clientEventIDs, fingerprints, reviewRunIDs, guids, reasonCodes, payloads, batchID); err != nil {
+		where companion_review_items.fingerprint = excluded.fingerprint
+	`, clientEventIDs, fingerprints, reviewRunIDs, guids, reasonCodes, payloads, batchID)
+	if err != nil {
 		return fmt.Errorf("upsert review items: %w", err)
+	}
+	// Backstop for the planner's fingerprint check: a stored item with a different
+	// fingerprint is skipped by the WHERE above, and must never be reopened.
+	if tag.RowsAffected() != int64(len(reviews)) {
+		return ErrEventIDConflict
 	}
 
 	return nil

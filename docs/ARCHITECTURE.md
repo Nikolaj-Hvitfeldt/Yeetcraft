@@ -33,11 +33,11 @@ Handlers depend on a `StatsRepository` interface so unit tests can use fakes wit
 | Table | Role |
 | ----- | ---- |
 | `seasons` | Named seasons; optional non-overlapping `starts_at`/`ends_at`; partial unique index enforces one `is_current` (`is_current` is never ingest authority) |
-| `players` | Display names (+ optional `avatar_url`) |
+| `players` | Display names (+ optional `avatar_url`); stored unique `slug` (same rule as `toSlug`) used for profile lookups |
 | `characters` | Server-owned WoW character metadata per player |
 | `dungeons` | Canonical dungeon list; nullable unique `challenge_map_id` |
 | `season_dungeons` | Which dungeons belong to a season (+ order) |
-| `player_dungeon_stats` | Aggregate cell revision per player×season×dungeon (ADR 002). Stores no totals since migration 005; a cell without a row has revision 0 |
+| `player_dungeon_stats` | Aggregate cell revision per player×season×dungeon (ADR 002). Stores no totals (the old columns are unused after 005 and dropped by 007); a cell without a row has revision 0 |
 | `stat_adjustments` | Ledger: immutable `legacy_import` baseline and one replaceable `manual` row per cell × category |
 | `player_dungeon_totals` (view) | Displayed totals = accepted events by category + baseline + manual. Public reads use this |
 | `companion_ingest_batches` | One row per `batchId`: body fingerprint, outcome counts, ordered results for replay |
@@ -49,7 +49,7 @@ Handlers depend on a `StatsRepository` interface so unit tests can use fakes wit
 
 Stats rows FK into `season_dungeons`, so you cannot record stats for a dungeon outside that season. Canonical `death_events` and their correction audit deliberately do **not** cascade: deleting a player, season, or season dungeon link that has ingested history fails instead of erasing it. Full DDL: [`backend/db/schema.sql`](../backend/db/schema.sql).
 
-Security helpers and RPCs live in [`backend/db/migrations/002_functions_and_security.sql`](../backend/db/migrations/002_functions_and_security.sql). App writes go through repository transactions, not PostgREST. Migration 005 drops 002's `increment_player_dungeon_stats`, which wrote the old totals columns.
+Security helpers and RPCs live in [`backend/db/migrations/002_functions_and_security.sql`](../backend/db/migrations/002_functions_and_security.sql). App writes go through repository transactions, not PostgREST. `schema.sql` carries 002's helpers too, so `set_current_season` exists on a fresh database. Migration 007 drops 002's `increment_player_dungeon_stats`, which wrote the old totals columns.
 
 ## Derived aggregates (ADR 002)
 
@@ -73,11 +73,15 @@ ignored events count toward neither
   Totals exist in exactly one place, so nothing can drift.
 - Migration 005 imports every existing `player_dungeon_stats` row as an
   immutable `legacy_import` baseline, checks that every cell's derived total
-  equals its old absolute value (and aborts otherwise), then **drops**
-  `player_dungeon_stats.deaths/yeets`. No runs or timestamps are fabricated.
-  Take a backup and apply it as one transaction. Integration tests apply the
-  frozen pre-005 schema plus the real 005 file in a scratch schema (happy path
-  and a failing parity guard), and run the pre-Phase-3 read SQL over the old
+  equals its old absolute value (and rolls back otherwise). It is additive: the
+  old `player_dungeon_stats.deaths/yeets` stay so the previous backend keeps
+  working, and a temporary bridge trigger turns its writes into `manual`
+  adjustments. Migration 007 drops the old columns once the new backend is live.
+  No runs or timestamps are fabricated. Deploy order:
+  [`backend/db/migrations/README.md`](../backend/db/migrations/README.md).
+  Integration tests apply the frozen pre-005 schema plus the real migrations in
+  scratch schemas (happy path, a failing parity guard, the bridge, and
+  `schema.sql` equality), and run the pre-Phase-3 read SQL over the old
   absolutes to compare with the new reads.
 
 ## Companion ingest
@@ -162,7 +166,7 @@ Companion ingest, canonical death events, website corrections, and the
 adjustment ledger are implemented in the backend (Phase 3; see
 [`contracts/companion/v1/IMPLEMENTATION_MAP.md`](../contracts/companion/v1/IMPLEMENTATION_MAP.md)).
 The frontend sends `expectedRevision` (Phase 4), so companion writes can be
-enabled once migration 005 is applied to the hosted database. **Nemesis Boss**
+enabled once migrations 005 and 006 are applied to the hosted database. **Nemesis Boss**
 statistics are not implemented; see [`CHARACTERS_AND_BOSS_NEMESIS.md`](./CHARACTERS_AND_BOSS_NEMESIS.md).
 
 ## Website review (Phase 5)

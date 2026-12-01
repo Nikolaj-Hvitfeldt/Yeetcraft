@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useWriteAccess } from '../../hooks/useWriteAccess'
 import { useReviewQueue } from '../../hooks/useReview'
@@ -8,6 +8,8 @@ import { DeathEventsPanel } from './DeathEventsPanel'
 import { ReviewQueuePanel } from './ReviewQueuePanel'
 
 type ReviewTab = 'deaths' | 'held'
+
+const REVIEW_TABS: readonly ReviewTab[] = ['deaths', 'held']
 
 /**
  * Editor-only Review page (Phase 5): reclassify uploaded deaths and fix held
@@ -24,6 +26,26 @@ export function ReviewPage() {
 
   function selectTab(next: ReviewTab) {
     setSearchParams(next === 'held' ? { tab: 'held' } : {}, { replace: true })
+  }
+
+  const tabRefs = useRef<Partial<Record<ReviewTab, HTMLButtonElement | null>>>({})
+
+  // ARIA tabs pattern (automatic activation): arrows move and select, Home/End
+  // jump to the ends. Only the selected tab is in the Tab order.
+  function handleTabKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const index = REVIEW_TABS.indexOf(tab)
+    let nextIndex: number
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % REVIEW_TABS.length
+    else if (event.key === 'ArrowLeft')
+      nextIndex = (index - 1 + REVIEW_TABS.length) % REVIEW_TABS.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = REVIEW_TABS.length - 1
+    else return
+
+    event.preventDefault()
+    const next = REVIEW_TABS[nextIndex]
+    if (next !== tab) selectTab(next)
+    tabRefs.current[next]?.focus()
   }
 
   return (
@@ -49,8 +71,16 @@ export function ReviewPage() {
         </div>
       ) : (
         <>
-          <div role="tablist" aria-label="Review sections" className="flex gap-sm">
+          <div
+            role="tablist"
+            aria-label="Review sections"
+            onKeyDown={handleTabKeyDown}
+            className="flex gap-sm"
+          >
             <TabButton
+              buttonRef={(element) => {
+                tabRefs.current.deaths = element
+              }}
               id="review-tab-deaths"
               controls="review-panel-deaths"
               selected={tab === 'deaths'}
@@ -59,6 +89,9 @@ export function ReviewPage() {
               Recent deaths
             </TabButton>
             <TabButton
+              buttonRef={(element) => {
+                tabRefs.current.held = element
+              }}
               id="review-tab-held"
               controls="review-panel-held"
               selected={tab === 'held'}
@@ -93,12 +126,14 @@ export function ReviewPage() {
 }
 
 function TabButton({
+  buttonRef,
   id,
   controls,
   selected,
   onSelect,
   children,
 }: {
+  buttonRef: (element: HTMLButtonElement | null) => void
   id: string
   controls: string
   selected: boolean
@@ -107,11 +142,14 @@ function TabButton({
 }) {
   return (
     <button
+      ref={buttonRef}
       id={id}
       type="button"
       role="tab"
       aria-selected={selected}
-      aria-controls={controls}
+      // Only the selected tab's panel is rendered, so only it may reference one.
+      aria-controls={selected ? controls : undefined}
+      tabIndex={selected ? 0 : -1}
       onClick={onSelect}
       className={cn(
         'inline-flex min-h-10 items-center rounded-2xl border px-lg text-sm font-semibold transition-colors',

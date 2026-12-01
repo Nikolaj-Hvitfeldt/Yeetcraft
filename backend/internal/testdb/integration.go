@@ -28,13 +28,14 @@ func RequireIntegrationTestDatabaseURL() error {
 	return nil
 }
 
-// LoadIntegrationTestDatabaseConfig returns config from TEST_DATABASE_URL only.
+// LoadIntegrationTestDatabaseConfig returns config from TEST_DATABASE_URL only,
+// with the same loopback-host guard as the testdb CLI.
 func LoadIntegrationTestDatabaseConfig() (config.DatabaseConfig, error) {
 	if err := RequireIntegrationTestDatabaseURL(); err != nil {
 		return config.DatabaseConfig{}, err
 	}
 
-	return config.DatabaseConfig{URL: strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))}, nil
+	return LoadTestDatabaseConfig()
 }
 
 // NewIntegrationClient connects using TEST_DATABASE_URL and integration guards.

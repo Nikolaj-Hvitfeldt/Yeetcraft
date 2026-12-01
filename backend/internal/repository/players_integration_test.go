@@ -126,7 +126,7 @@ func TestListPlayerRosterOrdering(t *testing.T) {
 		if len(player.Characters) != 2 {
 			t.Fatalf("expected Seb to have 2 characters, got %d", len(player.Characters))
 		}
-		if player.Characters[0].Name != "MostDope" || player.Characters[1].Name != "Nudelkriger" {
+		if player.Characters[0].Name != "Testchar A1" || player.Characters[1].Name != "Testchar A2" {
 			t.Fatalf("unexpected Seb character order: %#v", player.Characters)
 		}
 		if player.Characters[0].DisplayOrder != 0 || player.Characters[1].DisplayOrder != 1 {

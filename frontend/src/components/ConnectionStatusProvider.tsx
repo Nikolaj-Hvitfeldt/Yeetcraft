@@ -17,7 +17,7 @@ import { isBackgroundRefreshConnectionState } from '../lib/connection-state'
 import { getPageConnectionResults } from '../lib/page-connection'
 import { retryOutboxSync } from '../lib/write-outbox/sync'
 import type { PendingWrite } from '../lib/write-outbox/types'
-import { REVIEW_PATH } from '../utils/routes'
+import { getOutboxConflictMessage, isReviewPathname } from './outbox-banner'
 
 /** Writes not already surfaced by the current page's local sync status. */
 function getGlobalOutboxWrites(
@@ -62,7 +62,7 @@ export function ConnectionStatusProvider({ children }: { children: ReactNode }) 
   const isError = pageInput?.isError ?? DEFAULT_PAGE_INPUT.isError
   const hasRecoverableError = pageInput?.hasRecoverableError ?? false
   const localOutboxScope = pageInput?.localOutboxScope
-  const isReviewPage = useLocation().pathname === REVIEW_PATH
+  const isReviewPage = isReviewPathname(useLocation().pathname)
   const isFetchActive = isFetching || isPending
 
   const { slowFetch, justReconnected } = useConnectionTimingSignals(isOnline, isFetchActive)
@@ -120,18 +120,12 @@ export function ConnectionStatusProvider({ children }: { children: ReactNode }) 
       }
     }
 
-    // Conflicts are resolved on the player's profile (re-apply or discard);
-    // a global retry would resend stale data, so none is offered here.
-    if (globalConflictedWrites.length > 0) {
-      const statsConflict = globalConflictedWrites.some(
-        (write) => write.type === 'set-player-stats',
-      )
-      return {
-        message: statsConflict
-          ? 'A saved edit conflicts with newer stats. Open that player’s profile to review it.'
-          : 'A saved reclassification conflicts with a newer change. Open the Review page to resolve it.',
-        showRetry: false,
-      }
+    // Conflicts are resolved where they were made (profile or Review page:
+    // re-apply or discard); a global retry would resend stale data, so none
+    // is offered here.
+    const conflictMessage = getOutboxConflictMessage(globalConflictedWrites)
+    if (conflictMessage) {
+      return { message: conflictMessage, showRetry: false }
     }
 
     if (isPageRefreshing && isBackgroundRefreshConnectionState(pageResults.connectionState)) {

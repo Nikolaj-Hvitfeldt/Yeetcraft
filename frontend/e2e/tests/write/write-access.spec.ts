@@ -2,14 +2,12 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 
 import { assertNoAuthorizationError } from '../../helpers/assertions'
 import { resetAndVerifyBaseline, tryResetAndVerifyBaseline } from '../../helpers/baseline'
-import { E2E_API_BASE_URL } from '../../helpers/constants'
 import { requireE2EEnvironment } from '../../helpers/env'
 import {
   DUNGEON_ALPHA,
   INVALID_WRITE_TOKEN,
   PLAYER_SEB,
   SEASON_HOME_PATH,
-  SEASON_ID,
   buildTokenUnlockPath,
   playerProfilePath,
 } from '../../helpers/fixtures'
@@ -19,6 +17,7 @@ import {
   waitForStatsBatchPatch,
   waitForStatsBatchPatchResponse,
 } from '../../helpers/network'
+import { getSebAlpha } from '../../helpers/stats'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -54,11 +53,10 @@ test.describe('write access', () => {
     await page.getByRole('button', { name: 'Edit Stats' }).click()
     await expect(page.getByText('EDITING', { exact: true })).toBeVisible()
 
-    const alphaRow = dungeonBreakdownRow(page, DUNGEON_ALPHA.name)
     const patchRequestPromise = waitForStatsBatchPatch(page)
     const patchResponsePromise = waitForStatsBatchPatchResponse(page)
 
-    await alphaRow.getByRole('button', { name: 'Increase deaths' }).click()
+    await page.getByRole('button', { name: `Increase deaths for ${DUNGEON_ALPHA.name}` }).click()
     await page.getByRole('button', { name: 'Done' }).click()
 
     const patchRequest = await patchRequestPromise
@@ -96,11 +94,10 @@ test.describe('write access', () => {
     await page.getByRole('button', { name: 'Edit Stats' }).click()
     await expect(page.getByText('EDITING', { exact: true })).toBeVisible()
 
-    const alphaRow = dungeonBreakdownRow(page, DUNGEON_ALPHA.name)
     const patchRequestPromise = waitForStatsBatchPatch(page)
     const patchResponsePromise = waitForStatsBatchPatchResponse(page)
 
-    await alphaRow.getByRole('button', { name: 'Increase deaths' }).click()
+    await page.getByRole('button', { name: `Increase deaths for ${DUNGEON_ALPHA.name}` }).click()
     await page.getByRole('button', { name: 'Done' }).click()
 
     const patchRequest = await patchRequestPromise
@@ -140,16 +137,5 @@ async function expectSebAlphaDeaths(
   request: APIRequestContext,
   expectedDeaths: number,
 ): Promise<void> {
-  const response = await request.get(
-    `${E2E_API_BASE_URL}/api/players/by-slug/${PLAYER_SEB.slug}/stats?seasonId=${SEASON_ID}`,
-  )
-
-  expect(response.ok()).toBeTruthy()
-
-  const body = await response.json()
-  const alphaStats = body.dungeons.find(
-    (row: { dungeon: { id: string } }) => row.dungeon.id === DUNGEON_ALPHA.id,
-  )
-
-  expect(alphaStats?.deaths).toBe(expectedDeaths)
+  expect((await getSebAlpha(request)).deaths).toBe(expectedDeaths)
 }

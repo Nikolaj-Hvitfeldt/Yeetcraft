@@ -48,6 +48,7 @@ export function DungeonTableRow({
           <StatCounter
             value={dungeon.deaths}
             field="deaths"
+            label={dungeon.dungeon.name}
             onDelta={(delta) => onAdjust?.(dungeon.dungeon.id, 'deaths', delta)}
             disabled={disabled}
             className="justify-self-center"
@@ -55,6 +56,7 @@ export function DungeonTableRow({
           <StatCounter
             value={dungeon.yeets}
             field="yeets"
+            label={dungeon.dungeon.name}
             onDelta={(delta) => onAdjust?.(dungeon.dungeon.id, 'yeets', delta)}
             disabled={disabled}
             className="justify-self-center"
