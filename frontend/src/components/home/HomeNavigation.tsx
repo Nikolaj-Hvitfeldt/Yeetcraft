@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import logoDaytimeFull from '../../assets/logos/logoDaytimeFull.webp'
 import logoMidnightFull from '../../assets/logos/logoMidnightFull.webp'
 import { useTheme, useWriteAccess } from '../../hooks'
+import { cn } from '../../utils/cn'
 import { REVIEW_PATH } from '../../utils/routes'
 import { ThemeSwitcher } from '../ThemeSwitcher'
 
@@ -15,7 +16,14 @@ export function HomeNavigation({ homePath }: HomeNavigationProps) {
   const canWrite = useWriteAccess()
 
   return (
-    <nav className="flex w-full items-center justify-between px-xs py-sm">
+    // Editors get a Review link; let their header wrap on phones so the theme
+    // switcher stays on screen. The visitor layout is unchanged.
+    <nav
+      className={cn(
+        'flex w-full items-center justify-between px-xs py-sm',
+        canWrite && 'flex-wrap gap-y-sm',
+      )}
+    >
       <Link
         to={homePath}
         className="flex items-center gap-md rounded-md border border-transparent py-sm pr-md outline-none transition-colors focus:border-accent-primary focus-visible:border-accent-primary"
