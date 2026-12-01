@@ -45,3 +45,13 @@ func SeedSQLPath(backendRoot string) string {
 func ResetStatsSQLPath(backendRoot string) string {
 	return sqlFilePath(backendRoot, filepath.Join("db", "testdata", "reset_stats.sql"))
 }
+
+// Pre005SchemaSQLPath returns the frozen pre-migration-005 schema fixture.
+func Pre005SchemaSQLPath(backendRoot string) string {
+	return sqlFilePath(backendRoot, filepath.Join("db", "testdata", "pre_005_schema.sql"))
+}
+
+// MigrationSQLPath returns the path to a numbered migration file.
+func MigrationSQLPath(backendRoot string, fileName string) string {
+	return sqlFilePath(backendRoot, filepath.Join("db", "migrations", fileName))
+}

@@ -5,6 +5,10 @@ const (
 	SeasonID   = "eeee0001-0000-4000-8000-000000000001"
 	SeasonName = "E2E Test Season"
 
+	// Seeded season bounds [SeasonStartsAt, SeasonEndsAt) for ingest season resolution.
+	SeasonStartsAt = "2025-01-01T00:00:00Z"
+	SeasonEndsAt   = "2026-01-01T00:00:00Z"
+
 	PlayerSebID      = "eeee0002-0000-4000-8000-000000000001"
 	PlayerMartinID   = "eeee0002-0000-4000-8000-000000000002"
 	PlayerNiklasID   = "eeee0002-0000-4000-8000-000000000003"
@@ -29,20 +33,21 @@ type SeededCharacter struct {
 	Name         string
 	ClassKey     string
 	DisplayOrder int
+	GUID         string
 }
 
 // SeededCharacters is the authoritative character fixture for verify.
 var SeededCharacters = []SeededCharacter{
-	{ID: "eeee0004-0000-4000-8000-000000000001", PlayerID: PlayerSebID, Name: "MostDope", ClassKey: "warlock", DisplayOrder: 0},
-	{ID: "eeee0004-0000-4000-8000-000000000002", PlayerID: PlayerSebID, Name: "Nudelkriger", ClassKey: "priest", DisplayOrder: 1},
-	{ID: "eeee0004-0000-4000-8000-000000000003", PlayerID: PlayerMartinID, Name: "Zorker", ClassKey: "priest", DisplayOrder: 0},
-	{ID: "eeee0004-0000-4000-8000-000000000004", PlayerID: PlayerMartinID, Name: "Rauw", ClassKey: "shaman", DisplayOrder: 1},
-	{ID: "eeee0004-0000-4000-8000-000000000005", PlayerID: PlayerNiklasID, Name: "Ungeork", ClassKey: "hunter", DisplayOrder: 0},
-	{ID: "eeee0004-0000-4000-8000-000000000006", PlayerID: PlayerNikoID, Name: "Freecry", ClassKey: "demonhunter", DisplayOrder: 0},
-	{ID: "eeee0004-0000-4000-8000-000000000007", PlayerID: PlayerNikoID, Name: "LouiLoui", ClassKey: "evoker", DisplayOrder: 1},
+	{ID: "eeee0004-0000-4000-8000-000000000001", PlayerID: PlayerSebID, Name: "MostDope", ClassKey: "warlock", DisplayOrder: 0, GUID: "Player-9999-00000001"},
+	{ID: "eeee0004-0000-4000-8000-000000000002", PlayerID: PlayerSebID, Name: "Nudelkriger", ClassKey: "priest", DisplayOrder: 1, GUID: "Player-9999-00000002"},
+	{ID: "eeee0004-0000-4000-8000-000000000003", PlayerID: PlayerMartinID, Name: "Zorker", ClassKey: "priest", DisplayOrder: 0, GUID: "Player-9999-00000003"},
+	{ID: "eeee0004-0000-4000-8000-000000000004", PlayerID: PlayerMartinID, Name: "Rauw", ClassKey: "shaman", DisplayOrder: 1, GUID: "Player-9999-00000004"},
+	{ID: "eeee0004-0000-4000-8000-000000000005", PlayerID: PlayerNiklasID, Name: "Ungeork", ClassKey: "hunter", DisplayOrder: 0, GUID: "Player-9999-00000005"},
+	{ID: "eeee0004-0000-4000-8000-000000000006", PlayerID: PlayerNikoID, Name: "Freecry", ClassKey: "demonhunter", DisplayOrder: 0, GUID: "Player-9999-00000006"},
+	{ID: "eeee0004-0000-4000-8000-000000000007", PlayerID: PlayerNikoID, Name: "LouiLoui", ClassKey: "evoker", DisplayOrder: 1, GUID: "Player-9999-00000007"},
 }
 
-// StatBaseline is one seeded player_dungeon_stats row at the known baseline.
+// StatBaseline is one seeded cell at the known baseline (legacy_import ledger rows).
 type StatBaseline struct {
 	PlayerID  string
 	DungeonID string

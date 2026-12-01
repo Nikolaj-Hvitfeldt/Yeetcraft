@@ -19,7 +19,9 @@ npm test
 
 ## 2. Go unit, middleware, and handler tests
 
-Runs handler, middleware, slug, and testdb package tests. Does **not** run integration-tagged PostgreSQL tests.
+Runs handler, middleware, companion wire, repository unit (season resolution, transition matrix), slug, and testdb package tests. Does **not** run integration-tagged PostgreSQL tests.
+
+Companion ingest handler tests (`internal/handler/companion_ingest_test.go`) and wire tests (`internal/companion`) load the canonical synthetic fixtures from [`contracts/companion/v1/examples/`](../contracts/companion/v1/examples/) and compare responses and error codes against them. Do not fork those fixtures.
 
 ```powershell
 cd backend
@@ -85,12 +87,28 @@ go run ./cmd/testdb verify    # assert baseline matches seed data
 ```
 
 - **`prepare`** — for an empty test database only. Applies non-idempotent `schema.sql` once, then seeds. Fails if tables already exist.
-- **`reset`** — idempotent; restores only mutable `player_dungeon_stats` rows to the seeded baseline.
+- **`reset`** — idempotent; deletes test-created companion ingest rows (batches, runs, events, causes, review items, corrections) and `manual` adjustments, restores the seeded `legacy_import` baseline, and deletes all `player_dungeon_stats` revision rows (every cell back to revision 0).
+- **`verify`** — checks seeded entities (season bounds `[2025-01-01, 2026-01-01)`, synthetic character GUIDs `Player-9999-0000000N`, dungeon map IDs 9001/9002), the legacy baseline rows, displayed totals from `player_dungeon_totals`, no manual adjustments or events in the seeded season, and revision 0.
 - All commands refuse databases whose name does not contain `_test`.
 
 ## 4. Repository integration tests
 
-PostgreSQL integration tests for the stats repository. They **fail fast** when misconfigured — they never silently skip.
+PostgreSQL integration tests for the repository package. They **fail fast** when misconfigured — they never silently skip.
+
+| File | Covers |
+| ---- | ------ |
+| `stats_integration_test.go` | PATCH, season isolation, ordering, rollback |
+| `ledger_integration_test.go` | Old-vs-new read parity (pre-Phase-3 read SQL over a temp table of absolute values vs the new view-based reads, at baseline and after mixed ingest/correction/PATCH), manual adjustment replace, `expectedRevision` / stale batch, last-writer-wins without revision |
+| `ingest_integration_test.go` | Atomic batch, replay, duplicates, `batch_conflict`, `event_id_conflict` (stored and quarantined), unknown GUID quarantine then resolution, unmapped map ID, season `needs_review` (gap, stale hint, out-of-pool dungeon), mixed ordering, database-failure rollback, concurrent installations |
+| `migration_integration_test.go` | Applies the frozen `db/testdata/pre_005_schema.sql` plus the real migration 005 in a rolled-back scratch schema: totals preserved, columns dropped, and the parity guard aborting (columns kept) on a corrupted baseline |
+| `corrections_integration_test.go` | Transition math incl. death→yeet preserving totals, idempotent replay, idempotency conflict, stale event revision, no-op, negative-total rollback, duplicate ingest not resetting a correction |
+| `season_bounds_integration_test.go`, `players_integration_test.go` | Season bounds constraints, roster |
+
+### testdb applies `schema.sql` only
+
+`prepare` applies [`backend/db/schema.sql`](../backend/db/schema.sql) once; it does **not** run `backend/db/migrations/`. The SQL splitter keeps `$$`-quoted bodies (functions, `DO` blocks) together. Phase 3 kept this decision: every table, column, and view the tests need is dual-written to `schema.sql` and to the numbered migration (`005_companion_ingest_and_adjustment_ledger.sql`). A test database is therefore not proof that a hosted database is migrated. When changing DDL, apply the previous `schema.sql` plus the new migration to a scratch `_test` database and diff `pg_dump --schema-only` against a fresh `schema.sql` database. For 005 this was done with sample data (totals preserved through `player_dungeon_totals`, columns dropped, schema identical) and with a deliberately broken baseline (the parity guard aborts and keeps the columns).
+
+After pulling Phase 3, an existing local testdb has the old schema. Recreate it (`.\scripts\testdb.ps1 destroy` then `prepare`), or create a second `_test` database in the same container and point `TEST_DATABASE_URL` at it.
 
 ```powershell
 cd backend

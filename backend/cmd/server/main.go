@@ -33,9 +33,13 @@ func main() {
 
 	statsRepository := repository.NewStatsRepository(databasePool)
 	playersRepository := repository.NewPlayersRepository(databasePool)
+	ingestRepository := repository.NewIngestRepository(databasePool)
+	correctionsRepository := repository.NewCorrectionsRepository(databasePool)
 	healthHandler := handler.NewHealthHandler()
 	statsHandler := handler.NewStatsHandler(statsRepository)
 	playersHandler := handler.NewPlayersHandler(playersRepository)
+	companionIngestHandler := handler.NewCompanionIngestHandler(ingestRepository)
+	correctionsHandler := handler.NewCorrectionsHandler(correctionsRepository)
 
 	router := chi.NewRouter()
 	router.Use(appmiddleware.RecoverJSON)
@@ -53,6 +57,24 @@ func main() {
 
 	writeRouter := router.With(appmiddleware.APIKey(appConfig.APIKey))
 	writeRouter.Patch("/api/stats/batch", statsHandler.SetStatsBatch)
+	writeRouter.Post("/api/death-events/{eventId}/corrections", correctionsHandler.Create)
+
+	// Companion ingest: separate COMPANION_API_KEY (never API_KEY), route-level rate limit.
+	companionRateLimiter := appmiddleware.NewCompanionRateLimiter(
+		appConfig.Companion.RateLimitPerMinute,
+		appConfig.Companion.RateLimitBurst,
+	)
+	// Auth runs before the limiter so unauthenticated traffic cannot drain the shared
+	// bucket (behind a proxy every caller has the same peer address).
+	appmiddleware.RegisterCompanionIngestRoute(
+		router,
+		appConfig.CompanionAPIKey,
+		companionRateLimiter,
+		companionIngestHandler.IngestDeathsBatch,
+	)
+	if !appmiddleware.CompanionAPIKeyUsable(appConfig.CompanionAPIKey) {
+		log.Printf("COMPANION_API_KEY missing or shorter than %d characters; companion ingest returns 503", appmiddleware.MinCompanionAPIKeyLength)
+	}
 
 	serverAddress := appConfig.Server.Address()
 	log.Printf("starting server on %s", serverAddress)

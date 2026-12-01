@@ -210,9 +210,9 @@ func TestListPlayerRosterOmitsGUIDFromJSON(t *testing.T) {
 	t.Cleanup(func() {
 		_, cleanupErr := integrationClient.Pool().Exec(context.Background(), `
 			update characters
-			set guid = null
+			set guid = $2
 			where id = $1::uuid
-		`, characterID)
+		`, characterID, testdb.SeededCharacters[1].GUID)
 		if cleanupErr != nil {
 			t.Errorf("restore character guid: %v", cleanupErr)
 		}

@@ -131,8 +131,16 @@ func (client *Client) Verify(ctx context.Context) error {
 		return fmt.Errorf("verify season: expected seeded season to be current")
 	}
 
-	if startsAt != nil || endsAt != nil {
-		return fmt.Errorf("verify season: expected null bounds for seeded testdb season")
+	expectedStartsAt, _ := time.Parse(time.RFC3339, SeasonStartsAt)
+	expectedEndsAt, _ := time.Parse(time.RFC3339, SeasonEndsAt)
+	if startsAt == nil || endsAt == nil || !startsAt.Equal(expectedStartsAt) || !endsAt.Equal(expectedEndsAt) {
+		return fmt.Errorf(
+			"verify season: expected bounds [%s, %s), got starts_at=%v ends_at=%v",
+			SeasonStartsAt,
+			SeasonEndsAt,
+			startsAt,
+			endsAt,
+		)
 	}
 
 	for _, player := range seededPlayers {
@@ -213,24 +221,26 @@ func (client *Client) Verify(ctx context.Context) error {
 		}
 	}
 
+	if err := client.verifyLedger(ctx); err != nil {
+		return err
+	}
+
 	for _, baseline := range BaselineStats {
 		var deaths int
 		var yeets int
+		var revision int
+		// Displayed totals come from the derived view; a cell without a revision row
+		// has revision 0.
 		err := client.pool.QueryRow(ctx, `
-			select deaths, yeets
-			from player_dungeon_stats
-			where player_id = $1::uuid
-				and season_id = $2::uuid
-				and dungeon_id = $3::uuid
-		`, baseline.PlayerID, SeasonID, baseline.DungeonID).Scan(&deaths, &yeets)
+			select
+				coalesce((select deaths from player_dungeon_totals
+					where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid), 0),
+				coalesce((select yeets from player_dungeon_totals
+					where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid), 0),
+				coalesce((select revision from player_dungeon_stats
+					where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid), 0)
+		`, baseline.PlayerID, SeasonID, baseline.DungeonID).Scan(&deaths, &yeets, &revision)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf(
-					"verify stats: missing baseline row player=%s dungeon=%s",
-					baseline.PlayerID,
-					baseline.DungeonID,
-				)
-			}
 			return fmt.Errorf("verify stats: %w", err)
 		}
 
@@ -245,6 +255,67 @@ func (client *Client) Verify(ctx context.Context) error {
 				yeets,
 			)
 		}
+
+		if revision != 0 {
+			return fmt.Errorf(
+				"verify stats: player=%s dungeon=%s expected revision 0, got %d",
+				baseline.PlayerID,
+				baseline.DungeonID,
+				revision,
+			)
+		}
+	}
+
+	return nil
+}
+
+// verifyLedger checks the ADR 002 ledger: seeded legacy baseline rows, no manual
+// adjustments or events in the seeded season.
+func (client *Client) verifyLedger(ctx context.Context) error {
+	for _, baseline := range BaselineStats {
+		for category, expected := range map[string]int{"death": baseline.Deaths, "yeet": baseline.Yeets} {
+			var amount int
+			err := client.pool.QueryRow(ctx, `
+				select amount
+				from stat_adjustments
+				where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid
+					and category = $4 and reason = 'legacy_import'
+			`, baseline.PlayerID, SeasonID, baseline.DungeonID, category).Scan(&amount)
+			if err != nil {
+				return fmt.Errorf(
+					"verify ledger: legacy %s row player=%s dungeon=%s: %w",
+					category,
+					baseline.PlayerID,
+					baseline.DungeonID,
+					err,
+				)
+			}
+			if amount != expected {
+				return fmt.Errorf(
+					"verify ledger: legacy %s player=%s dungeon=%s expected %d, got %d",
+					category,
+					baseline.PlayerID,
+					baseline.DungeonID,
+					expected,
+					amount,
+				)
+			}
+		}
+	}
+
+	var manualRows int
+	var seasonEvents int
+	err := client.pool.QueryRow(ctx, `
+		select
+			(select count(*) from stat_adjustments where season_id = $1::uuid and reason = 'manual')::int,
+			(select count(*) from death_events where season_id = $1::uuid)::int
+	`, SeasonID).Scan(&manualRows, &seasonEvents)
+	if err != nil {
+		return fmt.Errorf("verify ledger: %w", err)
+	}
+
+	if manualRows != 0 || seasonEvents != 0 {
+		return fmt.Errorf("verify ledger: expected no manual adjustments or events, got %d manual and %d events", manualRows, seasonEvents)
 	}
 
 	return nil
@@ -332,8 +403,8 @@ func (client *Client) verifyCharacters(ctx context.Context) error {
 			return fmt.Errorf("verify characters: expected %s to be active", character.Name)
 		}
 
-		if guid != nil {
-			return fmt.Errorf("verify characters: expected null guid for %s", character.Name)
+		if guid == nil || *guid != character.GUID {
+			return fmt.Errorf("verify characters: expected guid %q for %s, got %v", character.GUID, character.Name, guid)
 		}
 	}
 
@@ -433,20 +504,28 @@ func (client *Client) executeSQLFile(ctx context.Context, filePath string) error
 	return nil
 }
 
+// splitSQLStatements splits on lines ending in ";" outside $$-quoted bodies, so
+// plpgsql functions and DO blocks stay one statement. Comment-only lines outside
+// bodies are dropped.
 func splitSQLStatements(sqlText string) []string {
 	var statements []string
 	var current strings.Builder
+	inDollarQuote := false
 
 	for _, line := range strings.Split(sqlText, "\n") {
 		trimmedLine := strings.TrimSpace(line)
-		if trimmedLine == "" || strings.HasPrefix(trimmedLine, "--") {
+		if !inDollarQuote && (trimmedLine == "" || strings.HasPrefix(trimmedLine, "--")) {
 			continue
 		}
 
 		current.WriteString(line)
 		current.WriteByte('\n')
 
-		if strings.HasSuffix(strings.TrimSpace(line), ";") {
+		if strings.Count(line, "$$")%2 == 1 {
+			inDollarQuote = !inDollarQuote
+		}
+
+		if !inDollarQuote && strings.HasSuffix(trimmedLine, ";") {
 			statement := strings.TrimSpace(current.String())
 			if statement != "" {
 				statements = append(statements, statement)

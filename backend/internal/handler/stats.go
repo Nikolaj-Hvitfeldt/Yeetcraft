@@ -48,6 +48,15 @@ type SetStatsBatchDungeonUpdate struct {
 	DungeonID string `json:"dungeonId"`
 	Deaths    int    `json:"deaths"`
 	Yeets     int    `json:"yeets"`
+	// ExpectedRevision is optional (ADR 002). When absent the write is last-writer-wins.
+	ExpectedRevision *int `json:"expectedRevision,omitempty"`
+}
+
+// StaleRevisionResponse is the 409 body for PATCH /api/stats/batch.
+type StaleRevisionResponse struct {
+	Error     string                        `json:"error"`
+	Message   string                        `json:"message"`
+	Conflicts []repository.RevisionConflict `json:"conflicts"`
 }
 
 type SetStatsBatchRequest struct {
@@ -216,10 +225,16 @@ func (statsHandler StatsHandler) SetStatsBatch(responseWriter http.ResponseWrite
 			return
 		}
 
+		if dungeonUpdate.ExpectedRevision != nil && *dungeonUpdate.ExpectedRevision < 0 {
+			WriteError(responseWriter, http.StatusBadRequest, "Bad Request", "expectedRevision must be greater than or equal to 0.")
+			return
+		}
+
 		updates = append(updates, repository.StatUpdate{
-			DungeonID: dungeonUpdate.DungeonID,
-			Deaths:    dungeonUpdate.Deaths,
-			Yeets:     dungeonUpdate.Yeets,
+			DungeonID:        dungeonUpdate.DungeonID,
+			Deaths:           dungeonUpdate.Deaths,
+			Yeets:            dungeonUpdate.Yeets,
+			ExpectedRevision: dungeonUpdate.ExpectedRevision,
 		})
 	}
 
@@ -230,6 +245,15 @@ func (statsHandler StatsHandler) SetStatsBatch(responseWriter http.ResponseWrite
 		updates,
 	)
 	if err != nil {
+		var staleRevisionError *repository.StaleRevisionError
+		if errors.As(err, &staleRevisionError) {
+			WriteJSON(responseWriter, http.StatusConflict, StaleRevisionResponse{
+				Error:     "stale_revision",
+				Message:   "One or more stats were changed on the server since they were loaded.",
+				Conflicts: staleRevisionError.Conflicts,
+			})
+			return
+		}
 		writeRepositoryError(responseWriter, err)
 		return
 	}
