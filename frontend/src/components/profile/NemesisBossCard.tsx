@@ -5,7 +5,7 @@ import { cn } from '../../utils/cn'
 import { StatItem } from '../ui/StatItem'
 
 /**
- * Nemesis Boss (Phase 7): the catalogued boss encounter where this player,
+ * Nemesis Boss (Phase 7): the boss encounter where this player,
  * across all their characters, has the most accepted deaths this season.
  * Separate from the Nemesis Dungeon card; rendered only with real data.
  */

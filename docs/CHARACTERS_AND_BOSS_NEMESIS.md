@@ -68,9 +68,9 @@ unchanged. Nemesis Boss is a separate component and API field:
 
 ### Definition
 
-> A player's Nemesis Boss is the catalogued boss encounter during which that
-> player, across all their characters, has the most accepted deaths in the
-> season.
+> A player's Nemesis Boss is the boss encounter during which that player,
+> across all their characters, has the most accepted deaths in the season.
+> It is shown only when the encounter catalog can name it.
 
 - **Across alts:** counted by `death_events.player_id`, so every character of
   the player counts.
@@ -81,12 +81,15 @@ unchanged. Nemesis Boss is a separate component and API field:
 - **Boss, not killer:** the encounter is the one active at death
   (`death_events.encounter_id`), whatever the killing source was, so a death to
   an add during a boss counts for that boss.
-- **Catalogued only:** the encounter must match an `encounters` row for the
-  event's dungeon (`dungeon_id` + `journal_encounter_id`). Trash
-  (`encounter_id` null) never counts. An id with no catalog row for that
-  dungeon (unknown boss, or an id reported in the wrong dungeon) does not
-  count either: the card names a boss, and only the catalog says which boss an
-  id is. Add the catalog row and the card picks it up on the next read.
+- **Ranked over every boss, named from the catalog:** trash (`encounter_id`
+  null) never counts. Every boss encounter is ranked, whether or not it has an
+  `encounters` row for the event's dungeon (`dungeon_id` +
+  `journal_encounter_id`). If the top-ranked one has no row (unknown boss, or
+  an id reported in the wrong dungeon), the result is `null` and the card is
+  hidden: naming the runner-up would name the wrong boss while the catalog is
+  only partly filled. Add the catalog row and the card appears on the next
+  read. The boss share (`bossMistakes`) counts every boss death, catalogued or
+  not.
 - **Season:** the selected season (empty = current), like every profile stat.
 - Deaths recorded only as manual or legacy totals have no encounter and can
   never count.
@@ -101,8 +104,8 @@ deterministic.
 
 ### No placeholder
 
-`nemesisBoss` is `null` when no accepted death matches a catalogued boss, and
-the profile then renders no card at all (also while loading or on error). The
+`nemesisBoss` is `null` when there is no accepted boss death, or the top-ranked
+boss is not in the catalog, and the profile then renders no card at all (also while loading or on error). The
 card never shows zeros or invented data.
 
 ### Encounter catalog

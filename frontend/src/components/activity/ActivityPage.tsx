@@ -15,7 +15,7 @@ import {
   type ActivityView,
 } from '../../utils/activity'
 import { cn } from '../../utils/cn'
-import { findDungeonBySlug, playerSlug } from '../../utils/slug'
+import { findDungeonBySlug, playerSlug, toSlug } from '../../utils/slug'
 import { HomeNavigation } from '../home/HomeNavigation'
 import { PageBoundary } from '../layout/PageBoundary'
 import { BackButton } from '../ui/BackButton'
@@ -31,6 +31,12 @@ const VIEW_INTRO: Record<ActivityView, string> = {
 
 type DungeonRef = { id: string; name: string }
 
+/** A slug URL param in canonical form; text that slugs to nothing stays as is (and matches nothing). */
+function normalizeSlugParam(value: string | null): string | null {
+  if (!value) return null
+  return toSlug(value) || value
+}
+
 /**
  * Public event views (Phase 7): `/:seasonSlug/deaths` (recent deaths) and
  * `/:seasonSlug/runs` (run history). Filters ride in the URL as slugs
@@ -41,8 +47,9 @@ export function ActivityPage({ view }: ActivityPageProps) {
   const { isSeasonReady, selectedSeasonId, selectedSeason, homePath } = useSeasonId()
   const canWrite = useWriteAccess()
 
-  const playerParam = searchParams.get(ACTIVITY_PARAMS.player)
-  const dungeonParam = searchParams.get(ACTIVITY_PARAMS.dungeon)
+  // Slugs are compared normalized, so hand-typed links like ?player=Seb work.
+  const playerParam = normalizeSlugParam(searchParams.get(ACTIVITY_PARAMS.player))
+  const dungeonParam = normalizeSlugParam(searchParams.get(ACTIVITY_PARAMS.dungeon))
   const runParam = view === 'deaths' ? searchParams.get(ACTIVITY_PARAMS.run) : null
 
   const roster = usePlayerRoster({ enabled: Boolean(playerParam) })
@@ -93,6 +100,11 @@ export function ActivityPage({ view }: ActivityPageProps) {
     }
     void query.refetch()
   }
+
+  // A failed "Show more" retries that page, not every page already loaded.
+  const retryAfterRefreshError = query.isFetchNextPageError
+    ? () => void query.fetchNextPage()
+    : onRetry
 
   const { loadingMessage, showOfflineNoCache } = usePageConnection({
     hasCachedData,
@@ -160,7 +172,7 @@ export function ActivityPage({ view }: ActivityPageProps) {
               isEmpty={(deathsQuery.data?.pages[0]?.deaths.length ?? 0) === 0}
               emptyMessage="No uploaded deaths match yet."
               refreshError={query.error}
-              onRefreshRetry={onRetry}
+              onRefreshRetry={retryAfterRefreshError}
             >
               {deathsQuery.data && deathsQuery.data.pages[0]?.deaths.length ? (
                 <ol className="flex flex-col gap-md" aria-label={ACTIVITY_VIEW_TITLES.deaths}>
@@ -179,7 +191,7 @@ export function ActivityPage({ view }: ActivityPageProps) {
               isEmpty={(runsQuery.data?.pages[0]?.runs.length ?? 0) === 0}
               emptyMessage="No runs with uploaded deaths match yet."
               refreshError={query.error}
-              onRefreshRetry={onRetry}
+              onRefreshRetry={retryAfterRefreshError}
             >
               {runsQuery.data && runsQuery.data.pages[0]?.runs.length ? (
                 <ol className="flex flex-col gap-md" aria-label={ACTIVITY_VIEW_TITLES.runs}>

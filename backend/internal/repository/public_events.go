@@ -20,7 +20,8 @@ import (
 //     regions, fingerprints, or correction audit. Only what the public roster
 //     already shows (player and character names, class) plus random server
 //     UUIDs and game ids (dungeon, journal encounter, spell, creature);
-//   - an empty season id means the current season, like the other public reads.
+//   - an empty season id means the current season, like the other public reads;
+//     an unknown season (or no current season) is ErrNotFound, also like them.
 // Names for encounters, spells, and creatures come from the owner-maintained
 // catalogs (migration 008); an id without a catalog row has a null name.
 
@@ -128,8 +129,9 @@ type NemesisBoss struct {
 	Deaths        int                  `json:"deaths"`
 	Yeets         int                  `json:"yeets"`
 	TotalMistakes int                  `json:"totalMistakes"`
-	// BossMistakes is every accepted mistake of the player at a catalogued boss
-	// this season; SharePercent = TotalMistakes / BossMistakes, rounded.
+	// BossMistakes is every accepted mistake of the player during any boss
+	// encounter this season (catalogued or not); SharePercent =
+	// TotalMistakes / BossMistakes, rounded.
 	BossMistakes int       `json:"bossMistakes"`
 	SharePercent int       `json:"sharePercent"`
 	LastDiedAt   time.Time `json:"lastDiedAt"`
@@ -147,6 +149,23 @@ func clampPublicLimit(limit int) int {
 		return MaxPublicEventLimit
 	}
 	return limit
+}
+
+// requireSeason returns ErrNotFound when the season (empty: the current one)
+// does not exist. Only called for an empty page, so a normal read costs no
+// extra round trip.
+func (publicRepository PublicEventsRepository) requireSeason(ctx context.Context, seasonID string) error {
+	var exists bool
+	if err := publicRepository.pool.QueryRow(ctx,
+		`select exists (select 1 from seasons where id = `+currentSeasonFilter+`)`,
+		optionalText(seasonID),
+	).Scan(&exists); err != nil {
+		return fmt.Errorf("check season: %w", err)
+	}
+	if !exists {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func cursorArgs(cursor *EventCursor) (*time.Time, *string) {
@@ -240,6 +259,12 @@ func (publicRepository PublicEventsRepository) ListPublicDeaths(ctx context.Cont
 	}
 	if err := rows.Err(); err != nil {
 		return PublicDeathPage{}, fmt.Errorf("iterate public deaths: %w", err)
+	}
+
+	if len(deaths) == 0 {
+		if err := publicRepository.requireSeason(ctx, filter.SeasonID); err != nil {
+			return PublicDeathPage{}, err
+		}
 	}
 
 	page := PublicDeathPage{Deaths: deaths}
@@ -350,6 +375,12 @@ func (publicRepository PublicEventsRepository) ListPublicRuns(ctx context.Contex
 		return PublicRunPage{}, fmt.Errorf("iterate public runs: %w", err)
 	}
 
+	if len(runs) == 0 {
+		if err := publicRepository.requireSeason(ctx, filter.SeasonID); err != nil {
+			return PublicRunPage{}, err
+		}
+	}
+
 	page := PublicRunPage{Runs: runs}
 	if len(runs) > limit {
 		page.Runs = runs[:limit]
@@ -361,21 +392,25 @@ func (publicRepository PublicEventsRepository) ListPublicRuns(ctx context.Contex
 }
 
 // GetNemesisBoss returns the player's Nemesis Boss for the season, or a nil
-// NemesisBoss when the player has no accepted mistake at a catalogued boss.
-// ErrNotFound when the player does not exist.
+// NemesisBoss when there is no encounter-backed answer. ErrNotFound when the
+// player or the season (empty: the current one) does not exist.
 //
 // Rules (docs/CHARACTERS_AND_BOSS_NEMESIS.md): all of the player's characters;
 // accepted events only (death and yeet, never ignored, never held uploads);
-// encounter_id must match an encounters row of the event's dungeon (trash and
-// uncatalogued ids never count); the boss is the encounter active at death, not
-// the killing source. Ties: most mistakes, then the most recent death there,
-// then dungeon name, encounter order, and journal encounter id.
+// trash (no encounter) never counts; the boss is the encounter active at death,
+// not the killing source. Every boss encounter is ranked, catalogued or not:
+// most mistakes, then the most recent death there, then dungeon name, encounter
+// order, and journal encounter id. Only a catalogued winner (an encounters row
+// for that dungeon and id) is returned: when an uncatalogued encounter ranks
+// first, the result is nil, so a partly filled catalog never names the wrong
+// boss. BossMistakes counts every boss encounter, catalogued or not.
 func (publicRepository PublicEventsRepository) GetNemesisBoss(ctx context.Context, playerID string, seasonID string) (NemesisBossResult, error) {
 	if publicRepository.pool == nil {
 		return NemesisBossResult{}, ErrDatabaseNotConfigured
 	}
 
 	var playerFound string
+	var seasonFound bool
 	var encounterID *int
 	var encounterName, dungeonID, dungeonName, dungeonShortName *string
 	var deaths, yeets, total, bossTotal *int
@@ -383,13 +418,14 @@ func (publicRepository PublicEventsRepository) GetNemesisBoss(ctx context.Contex
 	err := publicRepository.pool.QueryRow(ctx, `
 		select
 			players.id::text,
-			nemesis.journal_encounter_id, nemesis.encounter_name,
+			exists (select 1 from seasons where id = coalesce($2::uuid, (select id from seasons where is_current))),
+			nemesis.encounter_id, nemesis.encounter_name,
 			nemesis.dungeon_id, nemesis.dungeon_name, nemesis.dungeon_short_name,
 			nemesis.deaths, nemesis.yeets, nemesis.total, nemesis.boss_total, nemesis.last_died_at
 		from players
 		left join lateral (
 			select
-				encounters.journal_encounter_id,
+				events.encounter_id,
 				encounters.name as encounter_name,
 				dungeons.id::text as dungeon_id,
 				dungeons.name as dungeon_name,
@@ -400,22 +436,23 @@ func (publicRepository PublicEventsRepository) GetNemesisBoss(ctx context.Contex
 				(sum(count(*)) over ())::int as boss_total,
 				max(events.died_at) as last_died_at
 			from death_events events
-			join encounters
+			join dungeons on dungeons.id = events.dungeon_id
+			left join encounters
 				on encounters.dungeon_id = events.dungeon_id
 				and encounters.journal_encounter_id = events.encounter_id
-			join dungeons on dungeons.id = events.dungeon_id
 			where events.player_id = players.id
 				and events.season_id = coalesce($2::uuid, (select id from seasons where is_current))
 				and events.category <> 'ignored'
-			group by encounters.dungeon_id, encounters.journal_encounter_id, encounters.name,
+				and events.encounter_id is not null
+			group by events.dungeon_id, events.encounter_id, encounters.name,
 				encounters.display_order, dungeons.id, dungeons.name, dungeons.short_name
 			order by total desc, last_died_at desc, dungeons.name,
-				encounters.display_order, encounters.journal_encounter_id
+				encounters.display_order nulls last, events.encounter_id
 			limit 1
 		) nemesis on true
 		where players.id = $1::uuid
 	`, playerID, optionalText(seasonID)).Scan(
-		&playerFound,
+		&playerFound, &seasonFound,
 		&encounterID, &encounterName,
 		&dungeonID, &dungeonName, &dungeonShortName,
 		&deaths, &yeets, &total, &bossTotal, &lastDiedAt,
@@ -426,6 +463,10 @@ func (publicRepository PublicEventsRepository) GetNemesisBoss(ctx context.Contex
 		}
 		return NemesisBossResult{}, fmt.Errorf("get nemesis boss: %w", err)
 	}
+	if !seasonFound {
+		return NemesisBossResult{}, ErrNotFound
+	}
+	// encounterName is nil when the top-ranked encounter is not in the catalog.
 	if encounterID == nil || encounterName == nil || dungeonID == nil || dungeonName == nil ||
 		deaths == nil || yeets == nil || total == nil || bossTotal == nil || lastDiedAt == nil || *bossTotal == 0 {
 		return NemesisBossResult{}, nil

@@ -290,3 +290,39 @@ describe('ActivityPage run history', () => {
     expect(await screen.findByText('No runs with uploaded deaths match yet.')).toBeInTheDocument()
   })
 })
+
+describe('ActivityPage filter links and paging retries', () => {
+  it('accepts hand-typed slugs in any case', async () => {
+    renderActivity('/e2e-test-season/deaths?player=Seb&dungeon=Test%20Dungeon%20Alpha')
+
+    await screen.findByRole('article', { name: /Seb, death/ })
+    expect(fetchPublicDeaths).toHaveBeenCalledWith(
+      { seasonId: season.id, playerId: SEB_ID, dungeonId: ALPHA_ID, runId: undefined },
+      undefined,
+    )
+  })
+
+  it('retries only the failed next page', async () => {
+    vi.mocked(fetchPublicDeaths)
+      .mockResolvedValueOnce({ deaths: [death()], nextCursor: 'next' })
+      .mockRejectedValueOnce(new ApiError('server', 'boom', { status: 503 }))
+      .mockResolvedValueOnce({
+        deaths: [
+          death({
+            id: '99999999-9999-4999-8999-999999999993',
+            player: { id: 'p3', displayName: 'Martin' },
+          }),
+        ],
+        nextCursor: null,
+      })
+    renderActivity('/e2e-test-season/deaths')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
+    const alert = await screen.findByRole('alert')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+
+    expect(await screen.findByRole('article', { name: /Martin, death/ })).toBeInTheDocument()
+    const calls = vi.mocked(fetchPublicDeaths).mock.calls.map((call) => call[1])
+    expect(calls).toEqual([undefined, 'next', 'next'])
+  })
+})

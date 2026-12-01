@@ -84,7 +84,8 @@ integration tests over HTTP):
   and character names and ids, class) plus random server UUIDs (event, run) and
   game ids (dungeon, journal encounter, spell, creature).
 - **Season.** Empty `seasonId` means the current season. An unknown season
-  returns an empty list (not 404).
+  (or no current season) is 404, like the other public reads. A known season
+  or filter with nothing to show is 200 with an empty list.
 - **Paging.** `limit` 1–50 (default 20), newest first, keyset `before` cursor
   (`nextCursor`, `null` on the last page). An invalid UUID, limit, or cursor
   is 400.
@@ -176,8 +177,10 @@ player, otherwise:
 }
 ```
 
-`nemesisBoss` is `null` when the player has no accepted death at a catalogued
-boss that season; the profile then hides the card. Rules and the tie rule:
+`nemesisBoss` is `null` when the player has no accepted boss death that
+season, or when their top-ranked boss encounter is not in the catalog yet;
+the profile then hides the card. 404 for an unknown player or season.
+`bossMistakes` counts every accepted boss death, catalogued or not. Rules and the tie rule:
 [CHARACTERS_AND_BOSS_NEMESIS.md](./CHARACTERS_AND_BOSS_NEMESIS.md#nemesis-boss-implemented-phase-7).
 
 ## Write authentication

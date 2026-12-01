@@ -250,7 +250,7 @@ func TestNemesisBossCountsAcrossAltsAndBreaksTies(t *testing.T) {
 	}
 
 	// Alpha One: 1 main + 1 alt = 2. Alpha Two: 2 (one later). Beta One: 1 + 1 ignored.
-	// Uncatalogued (Beta id in Alpha): 3, never counted.
+	// Uncatalogued (Beta id reported in Alpha): 1, ranked but never named.
 	events := []companion.Event{
 		makeEvent(eventSpec{guid: sebGUID, death: "2025-03-01T20:10:00.000000000Z", encounter: encounterPointer(alphaOne)}),
 		makeEvent(eventSpec{guid: sebAltGUID, death: "2025-03-01T20:11:00.000000000Z", encounter: encounterPointer(alphaOne)}),
@@ -259,14 +259,13 @@ func TestNemesisBossCountsAcrossAltsAndBreaksTies(t *testing.T) {
 		makeEvent(eventSpec{guid: sebGUID, start: ingestOtherStart, mapID: testdb.DungeonBetaChallengeMapID, death: "2025-03-02T20:10:00.000000000Z", encounter: encounterPointer(betaOne)}),
 		makeEvent(eventSpec{guid: sebGUID, start: ingestOtherStart, mapID: testdb.DungeonBetaChallengeMapID, death: "2025-03-02T20:11:00.000000000Z", encounter: encounterPointer(betaOne)}),
 		makeEvent(eventSpec{guid: sebGUID, death: "2025-03-01T20:30:00.000000000Z", encounter: encounterPointer(wrongDungeon)}),
-		makeEvent(eventSpec{guid: sebGUID, death: "2025-03-01T20:31:00.000000000Z", encounter: encounterPointer(wrongDungeon)}),
-		makeEvent(eventSpec{guid: sebGUID, death: "2025-03-01T20:32:00.000000000Z", encounter: encounterPointer(wrongDungeon)}),
 		makeEvent(eventSpec{guid: martinGUID, death: "2025-03-01T20:40:00.000000000Z", encounter: encounterPointer(alphaOne)}),
 	}
 	result := ingest(t, ctx, buildBatch(t, batchID(711), events...))
 	ignoreEvent(t, ctx, *result.Results[5].ServerEventID, publicCorrectionKeyA)
 
 	// Tie 2-2 between Alpha One and Alpha Two: the most recent death wins (Alpha Two).
+	// The share counts every boss death, the uncatalogued one included: 2 of 6.
 	tied, err := publicRepo().GetNemesisBoss(ctx, testdb.PlayerSebID, testdb.SeasonID)
 	if err != nil || tied.NemesisBoss == nil {
 		t.Fatalf("expected a Nemesis Boss: %v", err)
@@ -274,7 +273,7 @@ func TestNemesisBossCountsAcrossAltsAndBreaksTies(t *testing.T) {
 	requireNoPrivateData(t, tied)
 	nemesis := tied.NemesisBoss
 	if nemesis.Encounter.ID != alphaTwo || nemesis.Encounter.Name != "Test Boss Alpha Two" || nemesis.TotalMistakes != 2 ||
-		nemesis.BossMistakes != 5 || nemesis.SharePercent != 40 || nemesis.Dungeon.ID != testdb.DungeonAlphaID {
+		nemesis.BossMistakes != 6 || nemesis.SharePercent != 33 || nemesis.Dungeon.ID != testdb.DungeonAlphaID {
 		t.Fatalf("tie must go to the most recent death, got %#v", nemesis)
 	}
 
@@ -291,11 +290,40 @@ func TestNemesisBossCountsAcrossAltsAndBreaksTies(t *testing.T) {
 	if err != nil || afterIgnore.NemesisBoss == nil {
 		t.Fatalf("expected a Nemesis Boss: %v", err)
 	}
-	if got := afterIgnore.NemesisBoss; got.Encounter.ID != alphaOne || got.Deaths != 1 || got.Yeets != 1 || got.TotalMistakes != 2 || got.BossMistakes != 4 {
+	if got := afterIgnore.NemesisBoss; got.Encounter.ID != alphaOne || got.Deaths != 1 || got.Yeets != 1 || got.TotalMistakes != 2 || got.BossMistakes != 5 {
 		t.Fatalf("alts must count and ignored must not, got %#v", got)
 	}
 
-	// Other players and seasons are separate; unknown players are not found.
+	// An uncatalogued encounter that ranks first hides the card instead of
+	// naming the runner-up: the catalog cannot say which boss it is.
+	ingest(t, ctx, buildBatch(t, batchID(712),
+		makeEvent(eventSpec{guid: sebGUID, death: "2025-03-01T20:31:00.000000000Z", encounter: encounterPointer(wrongDungeon)}),
+		makeEvent(eventSpec{guid: sebGUID, death: "2025-03-01T20:32:00.000000000Z", encounter: encounterPointer(wrongDungeon)}),
+	))
+	hidden, err := publicRepo().GetNemesisBoss(ctx, testdb.PlayerSebID, "")
+	if err != nil || hidden.NemesisBoss != nil {
+		t.Fatalf("an uncatalogued top encounter must hide the Nemesis Boss: %v %#v", err, hidden.NemesisBoss)
+	}
+
+	// Cataloguing it makes it the Nemesis Boss on the next read.
+	if _, err := integrationClient.Pool().Exec(ctx, `
+		insert into encounters (dungeon_id, journal_encounter_id, name, display_order)
+		values ($1::uuid, $2, 'Test Boss Late Entry', 3)
+	`, testdb.DungeonAlphaID, wrongDungeon); err != nil {
+		t.Fatalf("catalog encounter: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = integrationClient.Pool().Exec(context.Background(),
+			`delete from encounters where dungeon_id = $1::uuid and journal_encounter_id = $2`,
+			testdb.DungeonAlphaID, wrongDungeon)
+	})
+	catalogued, err := publicRepo().GetNemesisBoss(ctx, testdb.PlayerSebID, "")
+	if err != nil || catalogued.NemesisBoss == nil || catalogued.NemesisBoss.Encounter.Name != "Test Boss Late Entry" ||
+		catalogued.NemesisBoss.TotalMistakes != 3 || catalogued.NemesisBoss.BossMistakes != 7 {
+		t.Fatalf("a newly catalogued encounter must count: %v %#v", err, catalogued.NemesisBoss)
+	}
+
+	// Other players and seasons are separate; unknown players and seasons are not found.
 	martin, err := publicRepo().GetNemesisBoss(ctx, testdb.PlayerMartinID, "")
 	if err != nil || martin.NemesisBoss == nil || martin.NemesisBoss.TotalMistakes != 1 {
 		t.Fatalf("martin: %v %#v", err, martin.NemesisBoss)
@@ -306,5 +334,29 @@ func TestNemesisBossCountsAcrossAltsAndBreaksTies(t *testing.T) {
 	}
 	if _, err := publicRepo().GetNemesisBoss(ctx, "eeee0002-0000-4000-8000-0000000000ff", ""); err != ErrNotFound {
 		t.Fatalf("unknown player: expected ErrNotFound, got %v", err)
+	}
+	if _, err := publicRepo().GetNemesisBoss(ctx, testdb.PlayerSebID, unknownSeasonID); err != ErrNotFound {
+		t.Fatalf("unknown season: expected ErrNotFound, got %v", err)
+	}
+}
+
+const unknownSeasonID = "eeee0001-0000-4000-8000-0000000000ff"
+
+func TestPublicReadsReturnNotFoundForUnknownSeason(t *testing.T) {
+	ctx := setupIntegrationTest(t)
+	if _, err := publicRepo().ListPublicDeaths(ctx, PublicEventFilter{SeasonID: unknownSeasonID}); err != ErrNotFound {
+		t.Fatalf("deaths: expected ErrNotFound, got %v", err)
+	}
+	if _, err := publicRepo().ListPublicRuns(ctx, PublicEventFilter{SeasonID: unknownSeasonID}); err != ErrNotFound {
+		t.Fatalf("runs: expected ErrNotFound, got %v", err)
+	}
+	// A known season without events, and an empty filter match, stay 200 empty.
+	empty, err := publicRepo().ListPublicDeaths(ctx, PublicEventFilter{PlayerID: testdb.PlayerNikoID})
+	if err != nil || len(empty.Deaths) != 0 {
+		t.Fatalf("empty match: %v %d", err, len(empty.Deaths))
+	}
+	isolated, err := publicRepo().ListPublicRuns(ctx, PublicEventFilter{SeasonID: testdb.IsolationSeasonID})
+	if err != nil || len(isolated.Runs) != 0 {
+		t.Fatalf("known empty season: %v %d", err, len(isolated.Runs))
 	}
 }

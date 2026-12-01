@@ -567,6 +567,15 @@ func splitSQLStatements(sqlText string) []string {
 // verifyEncounters checks the seeded encounter catalog (Phase 7) so Nemesis Boss
 // and event-view tests can rely on it.
 func (client *Client) verifyEncounters(ctx context.Context) error {
+	// A test database prepared before migration 008 has no catalog tables.
+	// Say how to fix it instead of failing on a missing-relation SQL error.
+	var hasCatalog bool
+	if err := client.pool.QueryRow(ctx, `select to_regclass('public.encounters') is not null`).Scan(&hasCatalog); err != nil {
+		return fmt.Errorf("verify encounters: %w", err)
+	}
+	if !hasCatalog {
+		return GuardError{Message: "verify encounters: this test database is older than schema.sql (no encounters table, migration 008); recreate it (scripts/testdb.ps1 destroy, then prepare) or prepare a new _test database"}
+	}
 	for _, encounter := range SeededEncounters {
 		var name string
 		err := client.pool.QueryRow(ctx, `
