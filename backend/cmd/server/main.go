@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
-	"net/http"
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/joho/godotenv"
@@ -16,13 +20,21 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// run wires the API and serves it until SIGINT/SIGTERM. It returns instead of
+// exiting so deferred cleanup (the database pool) runs after a graceful shutdown.
+func run() error {
 	_ = godotenv.Load()
 
 	appConfig := config.Load()
 
 	databasePool, err := database.NewPool(context.Background(), appConfig.Database)
 	if err != nil {
-		log.Fatalf("database connection failed: %v", err)
+		return fmt.Errorf("database connection failed: %w", err)
 	}
 	if databasePool != nil {
 		defer databasePool.Close()
@@ -81,9 +93,24 @@ func main() {
 		log.Printf("COMPANION_API_KEY missing or shorter than %d characters; companion ingest returns 503", appmiddleware.MinCompanionAPIKeyLength)
 	}
 
-	serverAddress := appConfig.Server.Address()
-	log.Printf("starting server on %s", serverAddress)
-	if err := http.ListenAndServe(serverAddress, router); err != nil {
-		log.Fatalf("server stopped: %v", err)
+	if !appmiddleware.APIKeyUsable(appConfig.APIKey) {
+		log.Printf("API_KEY missing or shorter than %d characters; browser writes and review routes return 503", appmiddleware.MinAPIKeyLength)
 	}
+
+	serverAddress := appConfig.Server.Address()
+	listener, err := net.Listen("tcp", serverAddress)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", serverAddress, err)
+	}
+
+	shutdownContext, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
+	log.Printf("starting server on %s", serverAddress)
+	if err := serve(shutdownContext, newHTTPServer(serverAddress, router), listener, serverShutdownTimeout); err != nil {
+		return fmt.Errorf("server stopped: %w", err)
+	}
+	log.Printf("server shut down")
+
+	return nil
 }

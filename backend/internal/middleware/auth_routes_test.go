@@ -9,7 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-const testAPIKey = "test-secret-key"
+const testAPIKey = "test-browser-api-key-0123456789abcdef"
 
 func newAuthTestRouter(configuredAPIKey string) (*chi.Mux, *bool) {
 	terminalCalled := false

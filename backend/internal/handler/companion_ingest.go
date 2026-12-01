@@ -80,7 +80,7 @@ func (ingestHandler CompanionIngestHandler) IngestDeathsBatch(responseWriter htt
 		code, message := mapIngestError(err)
 		ingestHandler.audit("rejected", batch.BatchID, len(batch.Events), code, nil)
 		if code == CompanionCodeIngestTemporarilyUnavailable {
-			ingestHandler.logf("companion ingest: batch %s failed: %v", batch.BatchID, err)
+			ingestHandler.logf("companion ingest: batch %s failed: %s", batch.BatchID, describeError(err))
 		}
 		WriteCompanionError(responseWriter, code, message)
 		return
