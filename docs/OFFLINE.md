@@ -102,6 +102,37 @@ against a backend without revision support: no revision on reads means no
   not sent stale. Writes persisted before `version` existed count as
   version 0.
 
+#### Death reclassification (Phase 5)
+
+The Review page queues `correct-death-event` writes (one per event, dedupe key
+`correct-death-event:{eventId}`) for `POST /api/death-events/{eventId}/corrections`.
+
+- **Payload.** `expectedEventRevision` is the event revision the editor saw.
+  `idempotencyKey` is a fresh UUID for every new body, so automatic retries of
+  the same body are idempotent on the server and a changed body never reuses a
+  key. `actor` is `website-editor` (one shared `API_KEY` principal).
+- **Optimistic display.** A `pending`, `syncing`, or `failed` write shows its
+  target category on the card. Choosing the server category again cancels the
+  queued change. Choosing another one replaces the target but keeps the base
+  revision, so a change someone else made in between still conflicts.
+- **Stale.** A 409 `stale_event_revision` parks the write in `conflict`, like
+  `stale_revision`. It is never resent by the sync loop, "Retry now", or the
+  global retry. The card shows the server category, the editor's choice, and:
+  - **Re-apply my change.** Fetch the event fresh. If it already has the chosen
+    category the write is dropped; otherwise it is queued again on the current
+    revision with a new key.
+  - **Discard my change.**
+- **Edited mid-flight.** If the server applied the sent change while the editor
+  picked another one, the write is re-based on the returned
+  `eventRevisionAfter` (or dropped if it now matches).
+- A 422 (`transition_not_allowed`) is a permanent failure and is not retried.
+- Queued changes for deaths hidden by the current filters are listed above the
+  feed. On other pages the banner points to the Review page.
+- Review queries (`death-events`, `death-event`, `review-items`) are never
+  persisted to IndexedDB (the queue carries GUIDs). Offline without data, the
+  page says so. Mapping fixes (link character or dungeon, re-check) need a
+  connection and are not queued.
+
 Code: `lib/write-outbox/sync.ts` (stale to `conflict`),
 `lib/write-outbox/resolve-conflict.ts` (re-apply / discard),
 `lib/write-outbox/store.ts`, `hooks/useSetPlayerStats.ts`,

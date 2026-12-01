@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom'
 import logoDaytimeFull from '../../assets/logos/logoDaytimeFull.webp'
 import logoMidnightFull from '../../assets/logos/logoMidnightFull.webp'
-import { useTheme } from '../../hooks'
+import { useTheme, useWriteAccess } from '../../hooks'
+import { REVIEW_PATH } from '../../utils/routes'
 import { ThemeSwitcher } from '../ThemeSwitcher'
 
 const logosByTheme = {
@@ -11,6 +12,7 @@ const logosByTheme = {
 
 export function HomeNavigation({ homePath }: HomeNavigationProps) {
   const { theme } = useTheme()
+  const canWrite = useWriteAccess()
 
   return (
     <nav className="flex w-full items-center justify-between px-xs py-sm">
@@ -34,7 +36,17 @@ export function HomeNavigation({ homePath }: HomeNavigationProps) {
           </p>
         </div>
       </Link>
-      <ThemeSwitcher />
+      <div className="flex items-center gap-sm">
+        {canWrite ? (
+          <Link
+            to={REVIEW_PATH}
+            className="inline-flex h-9 items-center rounded-[20px] border border-border-subtle bg-surface-base px-md text-xs font-semibold text-text-secondary outline-none transition-colors hover:border-accent-primary hover:text-accent-primary focus-visible:border-accent-primary"
+          >
+            Review
+          </Link>
+        ) : null}
+        <ThemeSwitcher />
+      </div>
     </nav>
   )
 }

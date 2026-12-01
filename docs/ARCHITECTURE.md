@@ -102,8 +102,8 @@ Behavior and error codes: [API.md](./API.md#companion-ingest).
 
 ## Auth model
 
-- **Reads:** public
-- **Browser writes:** shared secret (`API_KEY`) on `PATCH /api/stats/batch` and `POST /api/death-events/{eventId}/corrections`
+- **Reads:** public, except the Phase 5 review routes
+- **Browser writes and editor reads:** shared secret (`API_KEY`) on `PATCH /api/stats/batch`, `POST /api/death-events/{eventId}/corrections`, and every `/api/death-events` / `/api/review-items` route (reads included: GUIDs and correction audit are editor data)
 - **Companion ingest:** separate `COMPANION_API_KEY` on `POST /api/companion/v1/deaths/batch` only, behind a route rate limit. The keys are not interchangeable
 - **Fail-closed:** missing `API_KEY` → 503 on browser writes; missing `COMPANION_API_KEY` → 503 `companion_api_unconfigured` on ingest only
 - **Frontend unlock:** `?token=` → `localStorage` → `X-API-Key` header
@@ -156,7 +156,28 @@ keep a synthetic `{ name: displayName }` tag.
 Companion ingest, canonical death events, website corrections, and the
 adjustment ledger are implemented in the backend (Phase 3; see
 [`contracts/companion/v1/IMPLEMENTATION_MAP.md`](../contracts/companion/v1/IMPLEMENTATION_MAP.md)).
-Companion writes should stay disabled in production (no `COMPANION_API_KEY`)
-until the frontend sends `expectedRevision`. There is no website UI for the
-review queue or corrections yet, and **Nemesis Boss** statistics are not
-implemented; see [`CHARACTERS_AND_BOSS_NEMESIS.md`](./CHARACTERS_AND_BOSS_NEMESIS.md).
+The frontend sends `expectedRevision` (Phase 4), so companion writes can be
+enabled once migration 005 is applied to the hosted database. **Nemesis Boss**
+statistics are not implemented; see [`CHARACTERS_AND_BOSS_NEMESIS.md`](./CHARACTERS_AND_BOSS_NEMESIS.md).
+
+## Website review (Phase 5)
+
+```mermaid
+flowchart LR
+  editor[Editor on /review] -->|GET with X-API-Key| reads[death-events and review-items reads]
+  editor -->|outbox write| corr[POST corrections]
+  editor -->|online only| fix[assign-character, assign-dungeon, reprocess]
+  fix --> planner[Ingest planner: same rules as an upload]
+  planner --> events[(death_events)]
+  planner --> review[(companion_review_items)]
+```
+
+- `internal/repository/review.go` (reads) and `review_resolve.go` (fixes) hold
+  the SQL; `internal/handler/review.go` validates and maps errors.
+- Resolution reuses `prepareIngestState` / `plan` / `writeIngestPlan` from
+  ingest, so a held event is accepted under exactly the rules a fresh upload
+  would face. Nothing creates players, characters, or dungeons.
+- The `/review` page is editor-only (`?token=` unlock). Reclassification is a
+  `correct-death-event` outbox write ([OFFLINE.md](./OFFLINE.md)). Mapping
+  fixes are online-only mutations. Review queries are never persisted.
+- Routes and decisions: [API.md](./API.md#website-review-phase-5).

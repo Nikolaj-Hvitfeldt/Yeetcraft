@@ -1,6 +1,14 @@
 # ADR 001 — Post-ingest event classification and corrections
 
-> **Status: Draft — reviewed, not implemented**
+> **Status: Accepted — implemented.** Backend correction route, audit, and
+> aggregate side effects in Phase 3; website read routes, the review queue,
+> and the editor Review page in Phase 5. The text below is kept as reviewed
+> (its "Verified current behavior" section describes the pre-Phase 3 state).
+> Implemented behavior: [`../API.md`](../API.md#website-corrections) and
+> [`../API.md`](../API.md#website-review-phase-5); implementation choices:
+> [Phase 3 decisions](../../contracts/companion/v1/IMPLEMENTATION_MAP.md#phase-3-decisions-implementation-not-wire-changes)
+> and [Phase 5 decisions](../../contracts/companion/v1/IMPLEMENTATION_MAP.md#phase-5-website-review).
+> Disallowed (no-op) transitions return **422** `transition_not_allowed`.
 
 | Field | Value |
 | ----- | ----- |

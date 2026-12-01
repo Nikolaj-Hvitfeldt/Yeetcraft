@@ -4,7 +4,8 @@
  * Friends open the site via a link like:
  * https://yoursite.com?token=friend-secret-key
  *
- * The token is captured once at startup, stored locally, and sent only on PATCH requests.
+ * The token is captured once at startup, stored locally, and sent only on writes
+ * and the editor-only review reads (X-API-Key header, never in API URLs).
  * Public reads do not require or use this token.
  */
 
