@@ -186,11 +186,11 @@ Open **http://localhost:3000** (`/api` proxies to **:8080**).
 | Variable | Purpose |
 | -------- | ------- |
 | `DATABASE_URL` | Postgres URI |
-| `API_KEY` | Write token (fail-closed if empty) |
+| `API_KEY` | Editor write token, at least 32 characters (fail-closed if missing or shorter) |
 | `CORS_ALLOWED_ORIGINS` | Browser origins for the API |
 | `VITE_API_BASE_URL` | Optional; unset uses same-origin `/api` |
 
-Unlock editing with `?token=<API_KEY>` on any page URL. Full env and Supabase notes: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+`API_KEY` must be at least 32 characters (`openssl rand -hex 32`); a shorter or missing key keeps writes closed (503). Unlock editing with `#token=<API_KEY>` on any page URL (for example `https://<site>/#token=<API_KEY>`); old `?token=` links still work. The browser's own history can still keep the full link, key included: see [ARCHITECTURE.md](docs/ARCHITECTURE.md#auth-model). Full env and Supabase notes, including the companion key: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Project structure
 
@@ -208,7 +208,8 @@ Yeetcraft/
 │   ├── public/         # icons, PWA screenshots
 │   ├── e2e/
 │   └── src/
-└── docs/               # deep-dive docs + README assets
+├── contracts/          # companion/v1 ingest contract (schemas, examples)
+└── docs/               # deep-dive docs, ADRs, README assets
 ```
 
 ## Deployment
@@ -240,11 +241,11 @@ Yeetcraft/
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. The `LICENSE` file is not committed yet.
 
 ## Contributing
 
-Issues and PRs for bugs, docs, and small fixes are welcome. This started as a friend-group tracker; keep changes focused and covered by the existing test layers. Setup: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) · [docs/TESTING.md](docs/TESTING.md). Also see [CONTRIBUTING.md](CONTRIBUTING.md).
+Issues and PRs for bugs, docs, and small fixes are welcome. This started as a friend-group tracker; keep changes focused and covered by the existing test layers. Setup: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) · [docs/TESTING.md](docs/TESTING.md). Coding conventions: [AGENTS.md](AGENTS.md).
 
 ## Further reading
 
@@ -252,7 +253,10 @@ Issues and PRs for bugs, docs, and small fixes are welcome. This started as a fr
 | --- | ----- |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design, schema, auth |
 | [docs/API.md](docs/API.md) | HTTP routes and write auth |
-| [docs/CHARACTERS_AND_BOSS_NEMESIS.md](docs/CHARACTERS_AND_BOSS_NEMESIS.md) | Next-session character model and future boss insight brief |
+| [docs/CHARACTERS_AND_BOSS_NEMESIS.md](docs/CHARACTERS_AND_BOSS_NEMESIS.md) | Character model (implemented) and the future Nemesis Boss brief |
+| [docs/adr/](docs/adr/README.md) | Architecture decisions (classification, adjustment ledger) |
+| [backend/db/migrations/README.md](backend/db/migrations/README.md) | Hosted migrations and the 005–007 deploy order |
+| [contracts/companion/v1/](contracts/companion/v1/README.md) | Companion ingest contract (v1, frozen) |
 | [docs/OFFLINE.md](docs/OFFLINE.md) | PWA, cache, outbox |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | Lighthouse results |
 | [docs/TESTING.md](docs/TESTING.md) | Full test commands |

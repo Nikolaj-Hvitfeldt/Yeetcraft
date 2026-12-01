@@ -5,6 +5,7 @@ import { resetAndVerifyBaseline, tryResetAndVerifyBaseline } from '../../helpers
 import { requireE2EEnvironment } from '../../helpers/env'
 import {
   DUNGEON_ALPHA,
+  INVALID_EDITOR_LINK_MESSAGE,
   INVALID_WRITE_TOKEN,
   PLAYER_SEB,
   SEASON_HOME_PATH,
@@ -47,7 +48,7 @@ test.describe('write access', () => {
 
     await page.goto(buildTokenUnlockPath(playerProfilePath(PLAYER_SEB.slug), writeToken))
 
-    await expect(page).not.toHaveURL(/[?&]token=/)
+    await expect(page).not.toHaveURL(/token=/)
     await expect(page.getByRole('button', { name: 'Edit Stats' })).toBeVisible()
 
     await page.getByRole('button', { name: 'Edit Stats' }).click()
@@ -82,7 +83,7 @@ test.describe('write access', () => {
 
     await page.goto(buildTokenUnlockPath(SEASON_HOME_PATH, INVALID_WRITE_TOKEN))
 
-    await expect(page).not.toHaveURL(/[?&]token=/)
+    await expect(page).not.toHaveURL(/token=/)
     await expect(page.getByRole('heading', { name: 'Rankings', level: 2 })).toBeVisible()
     await assertNoAuthorizationError(page)
     await expect(page.getByText(INVALID_WRITE_TOKEN)).toHaveCount(0)
@@ -109,7 +110,7 @@ test.describe('write access', () => {
 
     await expect(page.getByRole('button', { name: 'Done' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Edit Stats' })).toHaveCount(0)
-    await expect(page.getByRole('alert')).toContainText(/access link/i)
+    await expect(page.getByRole('alert')).toContainText(INVALID_EDITOR_LINK_MESSAGE)
     await expect(page.getByText(INVALID_WRITE_TOKEN)).toHaveCount(0)
     await expect(dungeonBreakdownRow(page, DUNGEON_ALPHA.name)).toContainText(
       String(DUNGEON_ALPHA.baselineDeaths),

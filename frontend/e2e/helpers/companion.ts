@@ -6,7 +6,7 @@ import { E2E_API_BASE_URL, E2E_COMPANION_API_KEY } from './constants'
 /** Synthetic seeded GUIDs and map ids (backend/db/testdata/seed.sql). */
 export const SEB_GUID = 'Player-9999-00000001'
 export const UNKNOWN_GUID = 'Player-9999-0000FFFF'
-export const ALPHA_MAP_ID = 9001
+const ALPHA_MAP_ID = 9001
 
 /** Contract v1 length-prefixed SHA-256 (CONTRACT.md "Deterministic identifiers"). */
 function lengthPrefixedDigest(...fields: string[]): string {
@@ -27,6 +27,10 @@ export type SyntheticDeath = {
   runStart?: string
   mapId?: number
   spellId?: number
+  /** Journal encounter id active at death; omitted = trash. */
+  encounterId?: number
+  /** Source NPC of the rank-1 cause. */
+  creatureId?: number
 }
 
 function buildEvent(death: SyntheticDeath) {
@@ -57,12 +61,13 @@ function buildEvent(death: SyntheticDeath) {
       challengeMapId: mapId,
       keystoneLevel,
     },
-    encounter: null,
+    encounter: death.encounterId === undefined ? null : { encounterId: death.encounterId },
     causes: [
       {
         rank: 1,
         sourceType: 'spell',
         spellId: death.spellId ?? 1234,
+        ...(death.creatureId === undefined ? {} : { creatureId: death.creatureId }),
         amount: 120000,
         overkill: 5000,
         confidence: 'medium',
@@ -78,6 +83,8 @@ export async function uploadDeaths(request: APIRequestContext, deaths: Synthetic
     data: { schemaVersion: 1, batchId: randomUUID(), events: deaths.map(buildEvent) },
   })
   expect(response.status()).toBe(200)
-  const body = (await response.json()) as { results: { outcome: string; code: string }[] }
+  const body = (await response.json()) as {
+    results: { outcome: string; code: string; serverEventId?: string }[]
+  }
   return body.results
 }

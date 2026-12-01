@@ -40,7 +40,7 @@ describe('PlayerProfileHeader', () => {
         isKingOfYeets={false}
         isKingOfDeaths={false}
         flavor="Test flavor"
-        characters={[{ name: 'Ungeork', wowClass: 'hunter' }]}
+        characters={[{ name: 'Testchar C1', wowClass: 'hunter' }]}
       />,
     )
 
@@ -50,7 +50,7 @@ describe('PlayerProfileHeader', () => {
     expect(image).toHaveAttribute('width', '96')
     expect(image).toHaveAttribute('height', '96')
     expect(image.className).toContain('drop-shadow-[0_12px_25px_rgba(0,0,0,0.35)]')
-    expect(screen.getByText('Ungeork')).toBeInTheDocument()
+    expect(screen.getByText('Testchar C1')).toBeInTheDocument()
     expect(screen.getByText('1 characters tracked this season')).toBeInTheDocument()
   })
 
@@ -66,15 +66,15 @@ describe('PlayerProfileHeader', () => {
         isKingOfDeaths={false}
         flavor="Test flavor"
         characters={[
-          { name: 'MostDope', wowClass: 'warlock' },
-          { name: 'Nudelkriger', wowClass: 'priest' },
+          { name: 'Testchar A1', wowClass: 'warlock' },
+          { name: 'Testchar A2', wowClass: 'priest' },
         ]}
       />,
     )
 
     expect(screen.getByText('2 characters tracked this season')).toBeInTheDocument()
-    expect(screen.getByText('MostDope')).toBeInTheDocument()
-    expect(screen.getByText('Nudelkriger')).toBeInTheDocument()
+    expect(screen.getByText('Testchar A1')).toBeInTheDocument()
+    expect(screen.getByText('Testchar A2')).toBeInTheDocument()
   })
 
   it('renders an empty character tag list', () => {
@@ -93,7 +93,7 @@ describe('PlayerProfileHeader', () => {
     )
 
     expect(screen.getByText('0 characters tracked this season')).toBeInTheDocument()
-    expect(screen.queryByText('Ungeork')).not.toBeInTheDocument()
+    expect(screen.queryByText('Testchar C1')).not.toBeInTheDocument()
   })
 
   it('shows the initial placeholder for unmapped players without avatarUrl', () => {

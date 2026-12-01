@@ -3,7 +3,14 @@
 > **Status: Accepted — implemented.** Backend ledger, derived totals, and
 > optional `expectedRevision` in Phase 3; frontend `expectedRevision` and the
 > outbox `stale_revision` conflict flow in Phase 4. Making `expectedRevision`
-> required is still open. The text below is kept as reviewed.
+> required is still open. The text below is kept as reviewed (its "Verified
+> current behavior" section describes the pre-Phase 3 state). The derived read
+> model shipped as the `player_dungeon_totals` view; `player_dungeon_stats`
+> keeps only the cell revision. Implemented behavior:
+> [`../API.md`](../API.md#aggregate-revision-expectedrevision) and
+> [`../OFFLINE.md`](../OFFLINE.md#revision-protected-edits-adr-002-frontend-side);
+> implementation choices:
+> [Phase 3 decisions](../../contracts/companion/v1/IMPLEMENTATION_MAP.md#phase-3-decisions-implementation-not-wire-changes).
 
 | Field | Value |
 | ----- | ----- |
@@ -31,7 +38,7 @@ newer server state.
 
 Implementation paths (migrations, repositories, frontend schemas) are listed in
 [`../../contracts/companion/v1/IMPLEMENTATION_MAP.md`](../../contracts/companion/v1/IMPLEMENTATION_MAP.md)
-(WP5 file map; not implemented). This ADR specifies behavior only.
+(WP5 file map). This ADR specifies behavior only.
 
 ## Verified current behavior
 
@@ -91,7 +98,7 @@ The row stores the **current** adjustment scalar for that category, not a
 history of edits. History belongs in audit tables (paths in
 [`../../contracts/companion/v1/IMPLEMENTATION_MAP.md`](../../contracts/companion/v1/IMPLEMENTATION_MAP.md)).
 
-### Absolute PATCH semantics (planned evolution)
+### Absolute PATCH semantics
 
 `PATCH /api/stats/batch` continues to accept **absolute entered totals** per
 dungeon for backward-compatible browser UX, but the server **does not** write
@@ -147,9 +154,9 @@ The client must fetch fresh totals and revision, then either drop, merge, or
 re-submit consciously. Automatic blind retry of the same stale payload is
 forbidden.
 
-### Planned PATCH request shape (not implemented)
+### PATCH request shape
 
-Verified current body (today):
+Body before revision support:
 
 ```json
 {
@@ -159,7 +166,7 @@ Verified current body (today):
 }
 ```
 
-Planned additive fields per stat row (illustrative — not implemented):
+Additive field per stat row (implemented as an optional `expectedRevision`):
 
 ```json
 {
@@ -176,8 +183,9 @@ Planned additive fields per stat row (illustrative — not implemented):
 }
 ```
 
-`expectedRevision` is required once revision support ships. Until then,
-existing clients continue to use the verified current body.
+This decision makes `expectedRevision` required once revision support ships.
+The server still accepts rows without it (last-writer-wins); making it
+required is open.
 
 ### Legacy baseline import
 

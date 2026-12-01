@@ -1,6 +1,2 @@
 export { applyColorTheme, applyGlobalTheme } from './apply-theme'
 export { type ThemeName } from './colors'
-export { fonts } from './fonts'
-export { radius } from './radius'
-export { space } from './space'
-export { text } from './text'

@@ -44,12 +44,12 @@ func (statsRepository StatsRepository) GetSeasonLeaders(ctx context.Context, sea
 		return SeasonLeaders{}, err
 	}
 
-	leaderboard, err := statsRepository.listLeaderboardForResolvedSeason(ctx, season.ID)
+	leaderboard, err := statsRepository.listLeaderboard(ctx, season.ID)
 	if err != nil {
 		return SeasonLeaders{}, err
 	}
 
-	dungeonMistakeLeaders, err := statsRepository.ListDungeonMistakeLeaders(ctx, season.ID)
+	dungeonMistakeLeaders, err := statsRepository.listDungeonMistakeLeaders(ctx, season.ID)
 	if err != nil {
 		return SeasonLeaders{}, err
 	}

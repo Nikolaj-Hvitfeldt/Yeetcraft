@@ -34,6 +34,11 @@ vi.mock('../../hooks/useWriteOutboxStatus', () => ({
   useSetPlayerStatsOutboxStatus: () => null,
 }))
 
+vi.mock('../../hooks/usePublicEvents', () => ({
+  useNemesisBoss: vi.fn(() => ({ data: undefined })),
+}))
+
+import { useNemesisBoss } from '../../hooks/usePublicEvents'
 import { PlayerProfile } from './PlayerProfile'
 
 afterEach(() => {
@@ -133,7 +138,7 @@ describe('PlayerProfile character tags', () => {
           rosterPlayer('p-seb', 'Seb', [
             {
               id: 'c-1',
-              name: 'MostDope',
+              name: 'Testchar A1',
               realm: null,
               region: null,
               classKey: 'warlock',
@@ -157,7 +162,7 @@ describe('PlayerProfile character tags', () => {
     renderProfile('seb')
 
     expect(screen.getByText('2 characters tracked this season')).toBeInTheDocument()
-    expect(screen.getByText('MostDope')).toBeInTheDocument()
+    expect(screen.getByText('Testchar A1')).toBeInTheDocument()
     expect(screen.getByText('ApiAlt')).toBeInTheDocument()
   })
 
@@ -179,7 +184,7 @@ describe('PlayerProfile character tags', () => {
     renderProfile('empty')
 
     expect(screen.getByText('0 characters tracked this season')).toBeInTheDocument()
-    expect(screen.queryByText('MostDope')).not.toBeInTheDocument()
+    expect(screen.queryByText('Testchar A1')).not.toBeInTheDocument()
   })
 
   it('keeps a synthetic tag for guest and unknown players', () => {
@@ -201,5 +206,106 @@ describe('PlayerProfile character tags', () => {
 
     expect(screen.getByText('1 characters tracked this season')).toBeInTheDocument()
     expect(screen.getAllByText('Guest').length).toBeGreaterThan(1)
+  })
+})
+
+describe('PlayerProfile invalid editor link', () => {
+  beforeEach(() => {
+    vi.mocked(useSeasonId).mockReturnValue({
+      seasons: [season],
+      isPendingSeasons: false,
+      isSeasonReady: true,
+      selectedSeasonId: season.id,
+      selectedSeason: season,
+      setSeasonId: vi.fn(),
+      homePath: '/midnight-season-1',
+    })
+    vi.mocked(useSeasonLeaders).mockReturnValue({ data: undefined } as never)
+    vi.mocked(usePlayerProfileEdit).mockReturnValue(editState)
+    vi.mocked(usePlayerRoster).mockReturnValue({ data: undefined } as never)
+    vi.mocked(usePlayerStatsBySlug).mockReturnValue({
+      data: playerStatsFor('p-seb', 'Seb'),
+      isPending: false,
+      isFetching: false,
+      isFetched: true,
+      error: null,
+      failureCount: 0,
+      refetch: vi.fn(),
+    } as never)
+  })
+
+  it('explains that the editor link was rejected', () => {
+    localStorage.setItem('yeetcraft_token_rejected', '1')
+
+    renderProfile('seb')
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'This editor link is no longer valid. Ask for a new one.',
+    )
+  })
+
+  it('shows no editor-link message to visitors whose key was never rejected', () => {
+    renderProfile('seb')
+
+    expect(screen.queryByText(/editor link is no longer valid/i)).not.toBeInTheDocument()
+  })
+})
+
+describe('PlayerProfile Nemesis Boss and event links', () => {
+  beforeEach(() => {
+    vi.mocked(useSeasonId).mockReturnValue({
+      seasons: [season],
+      isPendingSeasons: false,
+      isSeasonReady: true,
+      selectedSeasonId: season.id,
+      selectedSeason: season,
+      setSeasonId: vi.fn(),
+      homePath: '/midnight-season-1',
+    })
+    vi.mocked(useSeasonLeaders).mockReturnValue({ data: undefined } as never)
+    vi.mocked(usePlayerProfileEdit).mockReturnValue(editState)
+    vi.mocked(usePlayerRoster).mockReturnValue({ data: undefined } as never)
+    vi.mocked(usePlayerStatsBySlug).mockReturnValue({
+      data: playerStatsFor('p-seb', 'Seb'),
+      isPending: false,
+      isFetching: false,
+      isFetched: true,
+      error: null,
+      failureCount: 0,
+      refetch: vi.fn(),
+    } as never)
+  })
+
+  it('hides the Nemesis Boss card without encounter-backed data', () => {
+    vi.mocked(useNemesisBoss).mockReturnValue({ data: null } as never)
+    renderProfile('seb')
+
+    expect(screen.queryByText('Nemesis Boss')).not.toBeInTheDocument()
+    expect(useNemesisBoss).toHaveBeenCalledWith('p-seb', 's1', { enabled: true })
+  })
+
+  it('shows the Nemesis Boss card next to the event links', () => {
+    vi.mocked(useNemesisBoss).mockReturnValue({
+      data: {
+        encounter: { id: 90011, name: 'Test Boss Alpha One' },
+        dungeon: { id: 'd-alpha', name: 'Test Dungeon Alpha', shortName: null },
+        deaths: 2,
+        yeets: 0,
+        totalMistakes: 2,
+        bossMistakes: 2,
+        sharePercent: 100,
+        lastDiedAt: '2025-03-01T20:10:00Z',
+      },
+    } as never)
+    renderProfile('seb')
+
+    expect(screen.getByRole('article', { name: 'Test Boss Alpha One' })).toBeInTheDocument()
+    const links = screen.getByRole('navigation', { name: "Seb's events" })
+    expect(links).toContainElement(screen.getByRole('link', { name: 'Recent deaths' }))
+    expect(screen.getByRole('link', { name: 'Run history' })).toHaveAttribute(
+      'href',
+      '/midnight-season-1/runs?player=seb',
+    )
+    expect(screen.queryByRole('link', { name: 'Review deaths' })).not.toBeInTheDocument()
   })
 })

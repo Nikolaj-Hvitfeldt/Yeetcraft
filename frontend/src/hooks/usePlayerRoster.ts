@@ -19,7 +19,7 @@ export function usePlayerRoster(options?: QueryEnabledOptions) {
   })
 }
 
-export function findRosterPlayer(
+function findRosterPlayer(
   players: readonly PlayerRosterEntry[],
   playerId?: string,
   displayName?: string,
@@ -36,7 +36,7 @@ export function findRosterPlayer(
   return players.find((player) => player.displayName.trim().toLowerCase() === normalizedName)
 }
 
-export function charactersFromRoster(player: PlayerRosterEntry): PlayerCharacter[] {
+function charactersFromRoster(player: PlayerRosterEntry): PlayerCharacter[] {
   return player.characters.map((character) => ({
     name: character.name,
     wowClass: toWowClass(character.classKey),

@@ -1,4 +1,4 @@
-export const PERSISTED_QUERY_ROOTS = [
+const PERSISTED_QUERY_ROOTS = [
   'seasons',
   'season-leaders',
   'season-dungeons',
@@ -8,6 +8,10 @@ export const PERSISTED_QUERY_ROOTS = [
   'player-stats',
   'player-stats-by-slug',
   'dungeon-leaderboard',
+  // Public event views (Phase 7): GUID-free, so they persist for offline use.
+  'public-deaths',
+  'public-runs',
+  'nemesis-boss',
 ] as const
 
 /**
@@ -60,4 +64,29 @@ export const queryKeys = {
   deathEventRoot: () => ['death-event'] as const,
   reviewItems: (status: string) => ['review-items', status] as const,
   reviewItemsRoot: () => ['review-items'] as const,
+  publicDeaths: (filters: {
+    seasonId?: string
+    playerId?: string
+    dungeonId?: string
+    runId?: string
+  }) =>
+    [
+      'public-deaths',
+      filters.seasonId ?? 'current',
+      filters.playerId ?? 'all',
+      filters.dungeonId ?? 'all',
+      filters.runId ?? 'all',
+    ] as const,
+  publicDeathsRoot: () => ['public-deaths'] as const,
+  publicRuns: (filters: { seasonId?: string; playerId?: string; dungeonId?: string }) =>
+    [
+      'public-runs',
+      filters.seasonId ?? 'current',
+      filters.playerId ?? 'all',
+      filters.dungeonId ?? 'all',
+    ] as const,
+  publicRunsRoot: () => ['public-runs'] as const,
+  nemesisBoss: (playerId: string | undefined, seasonId: string | undefined) =>
+    ['nemesis-boss', playerId, seasonId] as const,
+  nemesisBossRoot: () => ['nemesis-boss'] as const,
 }

@@ -26,9 +26,13 @@ import { DeathEventCard } from './DeathEventCard'
 const FILTER_CLASS =
   'min-h-9 w-full rounded-md border border-border-subtle bg-surface-section px-md text-xs text-text-primary outline-none focus:border-accent-primary'
 
-export function DeathEventsPanel() {
+/**
+ * `initialFilters` come from the Review page URL (editor links from the public
+ * event views); after that the filter controls own the state.
+ */
+export function DeathEventsPanel({ initialFilters }: { initialFilters?: DeathEventFilters }) {
   const queryClient = useQueryClient()
-  const [filters, setFilters] = useState<DeathEventFilters>({})
+  const [filters, setFilters] = useState<DeathEventFilters>(() => initialFilters ?? {})
   const [resolvingWriteId, setResolvingWriteId] = useState<string | null>(null)
   const { data: seasons } = useSeasons()
   const { data: roster } = usePlayerRoster()

@@ -53,4 +53,13 @@ describe('DungeonBreakdownSection', () => {
 
     expect(screen.getByRole('button', { name: 'Edit Stats' })).toBeInTheDocument()
   })
+
+  it('labels the Done button with the per-theme on-accent text colour', () => {
+    renderSection({ mode: 'edit', canEdit: true })
+
+    // text-background-default is only ~3.7:1 on the Midnight accent fill.
+    const done = screen.getByRole('button', { name: /Done/ })
+    expect(done).toHaveClass('bg-accent-primary', 'text-accent-on-primary')
+    expect(done).not.toHaveClass('text-background-default')
+  })
 })

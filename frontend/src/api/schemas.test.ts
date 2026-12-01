@@ -11,7 +11,7 @@ import {
 
 const validCharacter = {
   id: 'c-1',
-  name: 'MostDope',
+  name: 'Testchar A1',
   realm: null,
   region: null,
   classKey: 'warlock',
@@ -36,7 +36,7 @@ describe('PlayersResponseSchema', () => {
             validCharacter,
             {
               id: 'c-2',
-              name: 'Nudelkriger',
+              name: 'Testchar A2',
               realm: 'Test Realm',
               region: 'EU',
               classKey: 'priest',
@@ -50,12 +50,12 @@ describe('PlayersResponseSchema', () => {
 
     expect(parsed.players).toHaveLength(1)
     expect(parsed.players[0]?.characters.map((character) => character.name)).toEqual([
-      'MostDope',
-      'Nudelkriger',
+      'Testchar A1',
+      'Testchar A2',
     ])
     expect(parsed.players[0]?.characters[1]).toEqual({
       id: 'c-2',
-      name: 'Nudelkriger',
+      name: 'Testchar A2',
       realm: 'Test Realm',
       region: 'EU',
       classKey: 'priest',
@@ -219,7 +219,7 @@ describe('Phase 5 review schemas', () => {
     ordinal: 0,
     encounterId: 2093,
     player: { id: 'p1', displayName: 'Seb' },
-    character: { id: 'c1', name: 'MostDope', classKey: 'warlock' },
+    character: { id: 'c1', name: 'Testchar A1', classKey: 'warlock' },
     season: { id: 's1', name: 'Season' },
     dungeon: { id: 'd1', name: 'Alpha', shortName: null },
     run: { id: 'r1', keystoneLevel: 12, startedAt: '2025-03-01T20:00:00Z', challengeMapId: 9001 },

@@ -26,7 +26,7 @@ internal/slug       Display-name slug helpers (mirrored on FE)
 db/schema.sql       Source of truth for tables
 ```
 
-Handlers depend on a `StatsRepository` interface so unit tests can use fakes without Postgres.
+Each handler depends on a small repository interface (`StatsRepository`, `PlayersRepository`, `CorrectionsRepository`, `ReviewRepository`, `CompanionIngestRepository`, `PublicEventsRepository`) so unit tests can use fakes without Postgres.
 
 ## Data model (summary)
 
@@ -46,6 +46,8 @@ Handlers depend on a `StatsRepository` interface so unit tests can use fakes wit
 | `death_event_causes` | Up to three ranked causes per event (no names, realms, or player GUIDs) |
 | `companion_review_items` | Quarantine for `needs_review` events; never aggregated |
 | `death_event_corrections` | Append-only correction audit, also the correction idempotency store |
+| `encounters` | Boss catalog per dungeon (journal encounter id, name, order); owner-maintained, migration 008 |
+| `spell_names`, `creature_names` | Display names for rank-1 cause ids; owner-maintained, migration 008 |
 
 Stats rows FK into `season_dungeons`, so you cannot record stats for a dungeon outside that season. Canonical `death_events` and their correction audit deliberately do **not** cascade: deleting a player, season, or season dungeon link that has ingested history fails instead of erasing it. Full DDL: [`backend/db/schema.sql`](../backend/db/schema.sql).
 
@@ -104,18 +106,24 @@ and recomputes `clientRunId`/`clientEventId`. The repository claims the
 events, quarantine rows, and refreshed aggregate cells in one transaction.
 Behavior and error codes: [API.md](./API.md#companion-ingest).
 
-Run **one companion installation per tracked character**. The IDs hash the
-instants each PC reads from its own combat log (local clock, millisecond
-precision), so two installations that track the same character produce
-different IDs for the same death and the server counts it twice.
+Run **one companion installation per tracked character**: two installations
+that track the same character produce different IDs for the same death, and
+the server counts it twice. Why:
+[API.md](./API.md#companion-ingest) (operating rule).
 
 ## Auth model
 
-- **Reads:** public, except the Phase 5 review routes
+- **Reads:** public, except the Phase 5 review routes. The Phase 7 public event reads (`/api/deaths`, `/api/runs`, `/api/players/{playerId}/nemesis-boss`) are public and GUID-free
 - **Browser writes and editor reads:** shared secret (`API_KEY`) on `PATCH /api/stats/batch`, `POST /api/death-events/{eventId}/corrections`, and every `/api/death-events` / `/api/review-items` route (reads included: GUIDs and correction audit are editor data)
 - **Companion ingest:** separate `COMPANION_API_KEY` on `POST /api/companion/v1/deaths/batch` only, behind a route rate limit. The keys are not interchangeable
 - **Fail-closed:** missing `API_KEY` or one shorter than 32 characters → 503 on browser writes and review routes; missing `COMPANION_API_KEY` → 503 `companion_api_unconfigured` on ingest only
-- **Frontend unlock:** `?token=` → `localStorage` → `X-API-Key` header
+- **Frontend unlock:** `#token=` link → `localStorage` → `X-API-Key` header
+  - The key rides in the URL **fragment**, which browsers never send to the server, so it stays out of hosting and proxy logs. Legacy `?token=` links are still read during the transition; share only `#token=` links. Both are stripped from the address bar before anything else runs (also when storage is blocked), and `<meta name="referrer" content="strict-origin-when-cross-origin">` keeps cross-site referrers to the origin.
+  - A link key is adopted automatically only when no key is stored or it equals the stored one. A different key shows an in-page prompt ("Use new link" / "Keep current") and warns when queued edits were saved under the current key, so a stray link cannot silently swap keys.
+  - On a 401 the client clears the stored key only if it is the key that request sent, and records the rejection. The Review page and profile then say "This editor link is no longer valid. Ask for a new one." Opening a new valid link clears that state.
+  - Write access follows other tabs through the `storage` event. When `localStorage` is blocked, or saving fails while reading still works (for example Safari private mode or a full quota), the key is kept in memory for the tab.
+  - **Remaining risk: browser history.** Stripping the URL cleans the address bar and the tab's Back/Forward entry, but the browser records the visit before any page script runs. Global history, history sync (for example Chrome Sync) and address-bar suggestions can therefore still hold the full `#token=` URL, including the key. Anyone who can read that browser profile, or a synced device, can recover the key. Open editor links only on your own devices, use a private window on shared ones, and rotate `API_KEY` (then send new links) if a device may be exposed. Removing this risk would need a different unlock design (for example exchanging a one-time code for the key); that is not implemented.
+  - **Noted low risk: router memory.** When a `#token=` link is pasted into a tab already on the same page, the key is captured and stripped from the address bar, but React Router is not told about the `replaceState`, so its in-memory location keeps the old `#token=` hash until the next in-app navigation. No code reads or stores the router hash today. Code that serializes the router location (back-state, analytics, error reports) must not include `location.hash`.
 
 Details: [API.md](./API.md).
 
@@ -132,7 +140,7 @@ Player, dungeon, and season URL slugs are derived from display names in both:
 - `backend/internal/slug`
 - `frontend/src/utils/slug.ts`
 
-There is no dedicated slug column; lookups scan by normalized name (acceptable at friend-group scale).
+Players have a stored, generated, unique `players.slug` column (migration 006) computed with the same rule; `GET /api/players/by-slug/{playerSlug}/stats` looks players up by it, and an integration test checks it against `slug.ToSlug`. Season and dungeon slugs have no column: the frontend matches them against the loaded season and dungeon lists.
 
 ## Offline write path
 
@@ -166,8 +174,11 @@ Companion ingest, canonical death events, website corrections, and the
 adjustment ledger are implemented in the backend (Phase 3; see
 [`contracts/companion/v1/IMPLEMENTATION_MAP.md`](../contracts/companion/v1/IMPLEMENTATION_MAP.md)).
 The frontend sends `expectedRevision` (Phase 4), so companion writes can be
-enabled once migrations 005 and 006 are applied to the hosted database. **Nemesis Boss**
-statistics are not implemented; see [`CHARACTERS_AND_BOSS_NEMESIS.md`](./CHARACTERS_AND_BOSS_NEMESIS.md).
+enabled once migrations 005 and 006 are applied to the hosted database and the
+current backend is deployed
+([deploy order](../backend/db/migrations/README.md)).
+**Nemesis Boss** is implemented (Phase 7); see
+[`CHARACTERS_AND_BOSS_NEMESIS.md`](./CHARACTERS_AND_BOSS_NEMESIS.md).
 
 ## Website review (Phase 5)
 
@@ -186,7 +197,45 @@ flowchart LR
 - Resolution reuses `prepareIngestState` / `plan` / `writeIngestPlan` from
   ingest, so a held event is accepted under exactly the rules a fresh upload
   would face. Nothing creates players, characters, or dungeons.
-- The `/review` page is editor-only (`?token=` unlock). Reclassification is a
+- The `/review` page is editor-only (`#token=` editor link unlock). Reclassification is a
   `correct-death-event` outbox write ([OFFLINE.md](./OFFLINE.md)). Mapping
   fixes are online-only mutations. Review queries are never persisted.
 - Routes and decisions: [API.md](./API.md#website-review-phase-5).
+
+## Public event views (Phase 7)
+
+```mermaid
+flowchart LR
+  companion[Companion upload] --> events[(death_events)]
+  editor[Editor correction] -->|category| events
+  events -->|accepted, not ignored| reads[PublicEventsRepository]
+  catalogs[(encounters, spell_names, creature_names)] --> reads
+  reads --> deaths[GET /api/deaths]
+  reads --> runs[GET /api/runs]
+  reads --> nemesis[GET /api/players/id/nemesis-boss]
+  deaths --> page[/season/deaths and /season/runs pages]
+  runs --> page
+  nemesis --> card[NemesisBossCard on the profile]
+```
+
+- Public, unauthenticated, read-only. `internal/repository/public_events.go`
+  selects an explicit column list that never includes `character_guid`,
+  `client_event_id`, `client_run_id`, realms, revisions, or correction audit,
+  and filters `category <> 'ignored'`. Held uploads are in another table and
+  never read. Route behavior: [API.md](./API.md#public-event-views-phase-7).
+- The leaderboards are untouched: totals still come only from
+  `player_dungeon_totals`; the new reads never write and add no index or lock
+  on existing tables (migration 008 only adds catalog tables).
+- Keyset paging (`limit` ≤ 50, default 20) keeps payloads small. The deaths
+  feed reuses the `death_events (died_at desc, id desc)` index; runs page by
+  run start over the season's visible events (a few hundred rows at this
+  group's scale).
+- Frontend: `/:seasonSlug/deaths` and `/:seasonSlug/runs` (one lazy-loaded
+  `ActivityPage`, filters as slugs in the URL), links from the profile and
+  dungeon pages (`ActivityLinks`), and `NemesisBossCard` on the profile. The
+  queries persist like the leaderboards ([OFFLINE.md](./OFFLINE.md)), and
+  editor corrections and held-upload fixes invalidate them.
+- Editor-only "Review" links appear only while the editor link is unlocked;
+  they open `/review?seasonId=&playerId=&dungeonId=` with those filters set.
+- Not shown: whether a key was completed. Contract v1 has no run outcome, so
+  that needs a coordinated contract change.

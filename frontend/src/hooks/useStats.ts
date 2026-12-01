@@ -47,18 +47,6 @@ function playerStatsQueryOptions(playerId: string | undefined, seasonId: string 
   }
 }
 
-export function usePlayerStats(
-  playerId: string | undefined,
-  seasonId?: string,
-  options?: QueryEnabledOptions,
-) {
-  return useQuery({
-    ...playerStatsQueryOptions(playerId, seasonId),
-    enabled: (options?.enabled ?? true) && !!playerId && !!seasonId,
-    placeholderData: keepPreviousData,
-  })
-}
-
 /**
  * Always hits the network (ignores cached data) and stores the result in the
  * player stats query. Used to resolve a `stale_revision` conflict against the

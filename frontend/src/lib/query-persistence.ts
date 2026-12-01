@@ -21,7 +21,7 @@ export const QUERY_CACHE_BUSTER =
   typeof __QUERY_CACHE_SCHEMA_HASH__ === 'string' ? __QUERY_CACHE_SCHEMA_HASH__ : 'unversioned'
 
 /** IndexedDB persistence TTL across sessions (see READ_QUERY_* in query-defaults.ts). */
-export const QUERY_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+const QUERY_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
 export function isPersistedQueryKey(queryKey: readonly unknown[]): boolean {
   const root = queryKey[0]
@@ -33,7 +33,7 @@ export function shouldDehydratePersistedQuery(query: Query): boolean {
   return isPersistedQueryKey(query.queryKey)
 }
 
-export const queryPersister = createAsyncStoragePersister({
+const queryPersister = createAsyncStoragePersister({
   storage: {
     getItem: async (key) => (await get<string>(key)) ?? null,
     setItem: async (key, value) => {

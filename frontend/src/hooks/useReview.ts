@@ -73,7 +73,7 @@ export function useCorrectionWrites(): ReadonlyMap<string, CorrectDeathEventWrit
   }, [writes])
 }
 
-export function describeEventLabel(event: DeathEvent): string {
+function describeEventLabel(event: DeathEvent): string {
   return `${event.player.displayName} · ${event.dungeon.shortName ?? event.dungeon.name}`
 }
 
@@ -110,6 +110,9 @@ async function invalidateAfterResolution(queryClient: QueryClient): Promise<void
     queryClient.invalidateQueries({ queryKey: queryKeys.playerStatsRoot() }),
     queryClient.invalidateQueries({ queryKey: queryKeys.playerStatsBySlugRoot() }),
     queryClient.invalidateQueries({ queryKey: queryKeys.dungeonLeaderboardRoot() }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.publicDeathsRoot() }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.publicRunsRoot() }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.nemesisBossRoot() }),
   ])
 }
 

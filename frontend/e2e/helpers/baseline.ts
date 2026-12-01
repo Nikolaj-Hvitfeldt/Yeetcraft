@@ -1,7 +1,7 @@
 import { requireE2EEnvironment, type E2EEnvironment } from './env'
 import { runTestdb, runTestdbAllowFail } from './testdb'
 
-export function e2eSecrets(environment: E2EEnvironment = requireE2EEnvironment()): string[] {
+function e2eSecrets(environment: E2EEnvironment = requireE2EEnvironment()): string[] {
   return [environment.apiKey, environment.writeToken, environment.testDatabaseURL]
 }
 

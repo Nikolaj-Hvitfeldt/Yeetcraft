@@ -95,3 +95,22 @@ on conflict (player_id, season_id, dungeon_id, category, reason) do update set
 
 -- No player_dungeon_stats rows: seeded cells start at revision 0 (no row) and
 -- their displayed totals come from the legacy baseline above via player_dungeon_totals.
+
+-- Phase 7 reference catalogs (synthetic ids and names; not real WoW data).
+-- Journal encounter ids 90011/90012 belong to Alpha, 90021 to Beta.
+insert into encounters (dungeon_id, journal_encounter_id, name, display_order)
+values
+  ('eeee0003-0000-4000-8000-000000000001', 90011, 'Test Boss Alpha One', 1),
+  ('eeee0003-0000-4000-8000-000000000001', 90012, 'Test Boss Alpha Two', 2),
+  ('eeee0003-0000-4000-8000-000000000002', 90021, 'Test Boss Beta One', 1)
+on conflict (dungeon_id, journal_encounter_id) do update set
+  name = excluded.name,
+  display_order = excluded.display_order;
+
+insert into spell_names (spell_id, name)
+values (1234, 'Test Searing Bolt')
+on conflict (spell_id) do update set name = excluded.name;
+
+insert into creature_names (creature_id, name)
+values (165251, 'Test Gargoyle')
+on conflict (creature_id) do update set name = excluded.name;

@@ -95,7 +95,7 @@ export type CachedPlayerStatsEntries = {
  * only when both its player and its resolved season match. Every cache
  * overlay and revision update goes through here.
  */
-export function getCachedPlayerStatsEntries(
+function getCachedPlayerStatsEntries(
   queryClient: QueryClient,
   playerId: string,
   seasonId: string,

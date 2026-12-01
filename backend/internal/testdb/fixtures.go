@@ -85,3 +85,29 @@ var seededDungeons = []struct {
 	{DungeonAlphaID, DungeonAlphaName, DungeonAlphaChallengeMapID},
 	{DungeonBetaID, DungeonBetaName, DungeonBetaChallengeMapID},
 }
+
+// SeededEncounter is one synthetic encounters catalog row (Phase 7).
+type SeededEncounter struct {
+	DungeonID          string
+	JournalEncounterID int
+	Name               string
+	DisplayOrder       int
+}
+
+// Synthetic journal encounter ids and cause names from seed.sql.
+const (
+	EncounterAlphaOneID = 90011
+	EncounterAlphaTwoID = 90012
+	EncounterBetaOneID  = 90021
+	SeededSpellID       = 1234
+	SeededSpellName     = "Test Searing Bolt"
+	SeededCreatureID    = 165251
+	SeededCreatureName  = "Test Gargoyle"
+)
+
+// SeededEncounters is the authoritative encounter catalog fixture for verify.
+var SeededEncounters = []SeededEncounter{
+	{DungeonID: DungeonAlphaID, JournalEncounterID: EncounterAlphaOneID, Name: "Test Boss Alpha One", DisplayOrder: 1},
+	{DungeonID: DungeonAlphaID, JournalEncounterID: EncounterAlphaTwoID, Name: "Test Boss Alpha Two", DisplayOrder: 2},
+	{DungeonID: DungeonBetaID, JournalEncounterID: EncounterBetaOneID, Name: "Test Boss Beta One", DisplayOrder: 1},
+}

@@ -1,396 +1,150 @@
-# Characters and Boss Nemesis — next-session brief
+# Characters and Boss Nemesis
 
-Implementation handoff for making WoW characters first-class Yeetcraft data and
-preparing for a future **Nemesis Boss** insight.
+How WoW characters are modelled in Yeetcraft, and the semantics of the
+**Nemesis Boss** insight.
 
 | Field | Value |
 | --- | --- |
-| Status | Characters: public roster + profile tags from API; Nemesis Boss: data-contract preparation only |
+| Status | Characters: implemented (migration `003_characters.sql`, public roster, profile tags). Nemesis Boss: implemented (Phase 7, migration `008_encounter_and_cause_name_catalogs.sql`) |
 | Primary repository | `Yeetcraft` |
 | Related repository | `yeetcraft-companion` (separate product and Git history) |
-| Last updated | 2026-09-19 (character slice WP1–WP3); companion **contract** status noted 2026-09-18 |
 
-## Start here in a new session
-
-1. Open the `Yeetcraft` repository, not `yeetcraft-companion`.
-2. Read this document, [`ARCHITECTURE.md`](./ARCHITECTURE.md),
-   [`API.md`](./API.md), and [`TESTING.md`](./TESTING.md).
-3. Inspect `git status` before editing and preserve unrelated work.
-4. Re-read the files listed in [Implementation file map](#implementation-file-map);
-   this brief describes the state observed on 2026-08-24, not a substitute for
-   current source inspection.
-5. Keep character work and future companion ingest work as separate scopes.
-
-Do not commit, push, apply hosted database migrations, or modify the companion
-repository unless the user explicitly requests those actions.
+This document started as the hand-off brief for the character slice. That
+slice has shipped, and so has Nemesis Boss (Phase 7); the sections below
+describe what exists. Re-read the source before relying on any detail here.
 
 ---
 
-## Goal
-
-Move character identity out of a hardcoded frontend registry and into
-Yeetcraft's server-owned data model while preserving today's behavior:
-
-- a **player** is a real person/profile owner;
-- one player may own several WoW characters;
-- current deaths and yeets remain aggregated per player, season, and dungeon;
-- manual editing and all existing public API behavior remain functional;
-- character metadata becomes available to the website through the Go API.
-
-Prepare the terminology and future data requirements for **Nemesis Boss**, but
-do not display or compute it until accepted death events contain encounter
-attribution.
-
----
-
-## Verified current state
+## Character model (implemented)
 
 ### Database and API
 
-- `backend/db/schema.sql` contains `players`, `characters`, `seasons`,
-  `dungeons`, `season_dungeons`, `player_dungeon_stats`, and (Phase 3) the
-  companion ingest and ledger tables: `companion_runs`, `death_events`,
-  `death_event_causes`, `companion_review_items`, `death_event_corrections`,
-  `stat_adjustments`, `companion_ingest_batches`.
-- There is no `encounters` table; `death_events.encounter_id` stores the raw
-  journal encounter ID only.
-- Displayed statistics are still player × season × dungeon. They are derived
-  from accepted death events plus a legacy baseline and a manual adjustment
-  ([ADR 002](./adr/002-revision-protected-adjustment-ledger.md)).
-- `PATCH /api/stats/batch` accepts absolute values and replaces the manual
-  adjustment; optional `expectedRevision` protects against stale writes.
-- Reads are public; browser writes require the existing API key middleware.
-- Public `GET /api/players` returns the player roster with characters and
-  **never** includes character `guid` values.
-- Companion ingest is implemented at `POST /api/companion/v1/deaths/batch`
-  ([`contracts/companion/v1/`](../contracts/companion/v1/README.md)) behind a
-  separate `COMPANION_API_KEY`; keep it disabled in production until the
-  frontend sends `expectedRevision`.
+- `characters` (`backend/db/schema.sql`, migration `003_characters.sql`):
+  `player_id`, `name`, nullable `realm` / `region` / `class_key`, nullable
+  unique `guid`, `active`, `display_order`; unique `(player_id, name)`.
+- A **player** is the real person and the statistics owner. One player may own
+  several characters. Displayed statistics stay player × season × dungeon;
+  there are no per-character totals.
+- Real GUIDs are never committed. They are set through private operations or,
+  since Phase 5, from a held companion upload on the Review page
+  (`POST /api/review-items/{itemId}/assign-character`, which only attaches a
+  GUID to an existing character without one).
+- Public `GET /api/players` returns players with ordered characters and
+  **never** includes `guid` ([API.md](./API.md#player-roster)).
+- No route creates characters or edits their metadata (the only write is the
+  GUID assignment above); rows come from migrations and database operations.
+  Players and characters are never created from companion data.
 
 ### Frontend
 
 - Profile character tags load from `GET /api/players` (`usePlayerRoster`).
-  `classKey` maps to existing `wowClass`. Roster queries persist under the
-  `players` / `player-roster` roots.
+  `classKey` maps to the existing `wowClass`. Roster queries persist under the
+  `players` / `player-roster` roots ([OFFLINE.md](./OFFLINE.md)).
 - Roles and avatar keys remain in `frontend/src/data/player-characters.ts`
-  (`PLAYERS_BY_KEY`). Leaderboard rows stay **roles-only**; this slice does
-  not add leaderboard CharacterTags.
-- Hardcoded character lists are a **temporary fallback** when the roster
-  cache is empty. Unknown/guest players keep a synthetic `{ name: displayName }`
-  tag from `getPlayerProfile`.
-- Character tags are cosmetic; no per-character statistics exist.
-- The current `NemesisCard` means **Nemesis Dungeon**, calculated client-side
-  from dungeon aggregate mistakes.
+  (`PLAYERS_BY_KEY`). Leaderboard rows show roles only, no character tags.
+- The hardcoded character lists are a **temporary fallback** when the roster
+  has no persisted cache (offline first visit or a failed fetch).
+  Unknown/guest players keep a synthetic `{ name: displayName }` tag.
+- Character tags are cosmetic.
 
-### Companion evidence relevant to this work
+### Companion identity
 
-The separate companion repository has partially validated:
-
-- GUID-based tracked-character filtering;
-- five tracked character GUIDs mapping to four tracked people;
-- one person playing different characters in different runs;
-- `ENCOUNTER_START` / `ENCOUNTER_END` boss context;
-- boss-vs-trash attribution and ranked likely causes.
-
-This evidence supports the model, but it is not yet a production ingest
-contract and must not be imported as a runtime dependency.
+Companion uploads identify a character only by `characterGuid`. Ingest maps it
+to `characters.guid`; an unknown GUID is held for review
+(`unknown_character`), never turned into a new character
+([API.md](./API.md#companion-ingest)).
 
 ---
 
-## Decisions for the character slice
+## Nemesis Boss (implemented, Phase 7)
 
-These are the recommended defaults for the next implementation session.
+### Terminology
 
-1. **Players remain the statistics owner.** Do not change
-   `player_dungeon_stats` or manual edit payloads.
-2. **Characters are metadata first.** Do not add per-character totals yet.
-3. **Character GUID is nullable and unique when present.** Existing website data
-   can be migrated before private GUID mappings are configured.
-4. **Do not commit real GUIDs.** Populate them later through private operations
-   or an approved authenticated workflow.
-5. **Class is stable metadata; specialization is not.** Store an optional class
-   key, but defer specialization because players may change specs.
-6. **Roles remain unchanged in the first slice.** Keep the existing frontend
-   role fallback until a separate role model is approved.
-7. **Character reads are public.** Character metadata is needed for public
-   profile and leaderboard presentation.
-8. **No character mutation API in the first slice.** Seed/migration and
-   database operations are sufficient for the current fixed friend group.
+`frontend/src/components/profile/NemesisCard.tsx` presents **Nemesis
+Dungeon**, computed client-side from dungeon aggregate mistakes. It is
+unchanged. Nemesis Boss is a separate component and API field:
+`NemesisBossCard` and `nemesisBoss`
+(`GET /api/players/{playerId}/nemesis-boss`, [API.md](./API.md#nemesis-boss)).
 
----
+### Definition
 
-## Recommended first work package: canonical character metadata
+> A player's Nemesis Boss is the boss encounter during which that player,
+> across all their characters, has the most accepted deaths in the season.
+> It is shown only when the encounter catalog can name it.
 
-### Proposed PostgreSQL shape
+- **Across alts:** counted by `death_events.player_id`, so every character of
+  the player counts.
+- **Accepted deaths:** canonical `death_events` with category `death` or
+  `yeet` (a yeet is still a death at that boss, and Nemesis Dungeon also counts
+  both). `ignored` events never count. Held companion uploads live in
+  `companion_review_items` and are never read.
+- **Boss, not killer:** the encounter is the one active at death
+  (`death_events.encounter_id`), whatever the killing source was, so a death to
+  an add during a boss counts for that boss.
+- **Ranked over every boss, named from the catalog:** trash (`encounter_id`
+  null) never counts. Every boss encounter is ranked, whether or not it has an
+  `encounters` row for the event's dungeon (`dungeon_id` +
+  `journal_encounter_id`). If the top-ranked one has no row (unknown boss, or
+  an id reported in the wrong dungeon), the result is `null` and the card is
+  hidden: naming the runner-up would name the wrong boss while the catalog is
+  only partly filled. Add the catalog row and the card appears on the next
+  read. The boss share (`bossMistakes`) counts every boss death, catalogued or
+  not.
+- **Season:** the selected season (empty = current), like every profile stat.
+- Deaths recorded only as manual or legacy totals have no encounter and can
+  never count.
 
-Use a new migration and update `backend/db/schema.sql` so fresh test databases
-match migrated databases.
+### Tie rule (decided in Phase 7)
+
+When two bosses have the same number of accepted deaths, the one where the
+player **died most recently** wins: it is the boss that is beating them now.
+If those are equal too, the order is dungeon name, then the encounter's
+`display_order`, then the journal encounter id, so the result is always
+deterministic.
+
+### No placeholder
+
+`nemesisBoss` is `null` when there is no accepted boss death, or the top-ranked
+boss is not in the catalog, and the profile then renders no card at all (also while loading or on error). The
+card never shows zeros or invented data.
+
+### Encounter catalog
+
+`encounters` (`backend/db/schema.sql`, migration 008): primary key
+(`dungeon_id`, `journal_encounter_id`), `name`, `display_order`. Owner-maintained
+with SQL like `challenge_map_id`; no route writes it. Committed seed data is
+synthetic only (`backend/db/testdata/seed.sql`: ids 90011, 90012, 90021). For
+the hosted database, insert real rows by hand, for example:
 
 ```sql
-create table characters (
-  id uuid primary key default gen_random_uuid(),
-  player_id uuid not null references players(id) on delete cascade,
-  name text not null,
-  realm text,
-  region text,
-  class_key text,
-  guid text unique,
-  active boolean not null default true,
-  display_order int not null default 0,
-  created_at timestamptz not null default now()
-);
-
-create index characters_player_order_idx
-on characters (player_id, display_order, name);
+insert into encounters (dungeon_id, journal_encounter_id, name, display_order)
+values ('<dungeon uuid>', <journal encounter id>, '<boss name>', 1)
+on conflict (dungeon_id, journal_encounter_id) do update
+set name = excluded.name, display_order = excluded.display_order;
 ```
 
-Before implementing, decide whether duplicate names across realms require a
-functional uniqueness index. Do not assume character name alone is globally
-unique.
-
-### Seed/backfill
-
-Backfill the seven currently hardcoded character records from
-`frontend/src/data/player-characters.ts`:
-
-- preserve player ownership;
-- preserve display order;
-- preserve existing class keys;
-- leave `guid`, `realm`, and `region` null unless supplied through private,
-  non-committed operations;
-- make the migration safe for existing production player IDs by resolving
-  owners from stable existing player data rather than embedding environment-
-  specific UUIDs.
-
-Production data does not live entirely in repository seed files. The next agent
-must inspect the actual migration/operations workflow before deciding how
-backfill SQL identifies players.
-
-### Recommended public API
-
-Prefer a dedicated roster read that does not change existing stats response
-shapes:
-
-```http
-GET /api/players
-```
-
-```json
-{
-  "players": [{
-    "id": "uuid",
-    "displayName": "Example",
-    "avatarUrl": null,
-    "characters": [{
-      "id": "uuid",
-      "name": "Examplealt",
-      "realm": null,
-      "region": null,
-      "classKey": "priest",
-      "active": true,
-      "displayOrder": 0
-    }]
-  }]
-}
-```
-
-Reasons:
-
-- one cached request supplies metadata for profiles and leaderboards;
-- existing stats and leaderboard contracts remain backward compatible;
-- character metadata is not duplicated through every aggregate query;
-- future admin or companion identity workflows have a canonical read model.
-
-If source inspection reveals a materially simpler compatible approach, document
-the trade-off before changing this contract recommendation.
-
-### Backend requirements
-
-- Keep handlers thin and validation/privacy-safe.
-- Put character/player SQL in a focused repository rather than growing
-  unrelated aggregate SQL indefinitely.
-- Return deterministic character order.
-- Return an empty array, never `null`, for players without characters.
-- Do not expose private GUIDs from the public roster endpoint.
-- Add handler and repository tests, including:
-  - player with multiple characters;
-  - player with no characters;
-  - deterministic ordering;
-  - nullable realm/region/class;
-  - no GUID in public JSON.
-
-### Frontend requirements
-
-- Add Zod schemas and inferred types for the roster response.
-- Add a TanStack Query hook following existing query patterns.
-- Replace character-name/class reads from `PLAYERS_BY_KEY` with API data.
-- Preserve current loading, error, offline-cache, and empty-character behavior.
-- Keep current player-level roles as a temporary frontend fallback.
-- Do not add a per-character stats filter in this slice.
-- Do not break profile URLs, player slugs, avatars, crowns, or manual editing.
-- Retain or convert the hardcoded registry into an explicit temporary fallback
-  only if offline behavior requires it; document why it remains.
+`spell_names` and `creature_names` (same migration) name the rank-1 cause on
+the public deaths view the same way.
 
 ---
 
-## Nemesis Boss: prepare semantics, defer product behavior
+## Code map
 
-### Existing terminology
-
-`frontend/src/components/profile/NemesisCard.tsx` currently presents **Nemesis
-Dungeon**. Do not rename or overload it.
-
-Future boss UI should use a distinct component and API field, such as:
-
-- `NemesisBossCard`
-- `nemesisBoss`
-
-### Recommended definition
-
-> A player's Nemesis Boss is the boss encounter during which that player has
-> accumulated the most accepted deaths across all owned characters.
-
-Rules:
-
-- aggregate by player across alts by default;
-- count accepted death events with a non-null encounter;
-- exclude trash deaths (`encounter_id = null`);
-- keep boss encounter separate from literal killing source;
-- a death to an add during an active boss encounter counts toward that boss;
-- do not infer boss nemesis from current dungeon aggregates;
-- define tie behavior when the event API is designed.
-
-### Data required before implementation
-
-Nemesis Boss needs later event-oriented tables and an approved companion
-contract:
-
-- `encounters` with dungeon, journal encounter ID, name, and display order;
-- `death_events` with player/character/run and nullable encounter;
-- accepted/reviewed classification state;
-- a versioned idempotent companion ingest endpoint;
-- reconciliation between automatic events and existing manual aggregates.
-
-Do not add a placeholder card with fabricated or empty data. An encounter
-catalog may be planned separately, but boss statistics should wait for accepted
-event data.
-
----
-
-## Explicit non-goals for the character slice
-
-- No companion upload endpoint.
-- No `death_events`, `runs`, or `death_causes` tables.
-- No Nemesis Boss computation or UI.
-- No per-character deaths/yeets.
-- No change to `PATCH /api/stats/batch`.
-- No automatic creation of players or characters from untrusted log data.
-- No committed real player GUIDs.
-- No Supabase client access from React.
-- No changes in `yeetcraft-companion`.
-
----
-
-## Implementation file map
-
-Inspect these before editing:
-
-### Backend
-
-- `backend/db/schema.sql`
-- `backend/db/migrations/`
-- `backend/db/testdata/seed.sql`
-- `backend/cmd/server/main.go`
-- `backend/internal/handler/stats.go`
-- `backend/internal/repository/stats.go`
-- existing handler/repository tests
-
-### Frontend
-
-- `frontend/src/data/player-characters.ts`
-- `frontend/src/utils/player-characters.ts`
-- `frontend/src/api/api.ts`
-- `frontend/src/api/schemas.ts`
-- `frontend/src/hooks/useStats.ts`
-- `frontend/src/components/profile/`
-- leaderboard components using character or role tags
-- tests referencing `PLAYERS_BY_KEY`
-
-### Documentation
-
-- `docs/API.md`
-- `docs/ARCHITECTURE.md`
-- `docs/TESTING.md`
-
----
-
-## Acceptance criteria
-
-- Existing players can have zero or more ordered characters in PostgreSQL.
-- Existing hardcoded character metadata is represented server-side.
-- Public API returns players with characters and never exposes GUIDs.
-- Profile and leaderboard character tags use API-backed character metadata.
-- Current aggregate stats, manual editing, crowns, routing, avatars, and offline
-  behavior remain functional.
-- No per-character stats or boss claims are introduced.
-- Documentation distinguishes current behavior from future ingest/event work.
-- No secrets, real GUIDs, private logs, or environment-specific IDs are
-  committed.
-
----
-
-## Validation
-
-Run checks in the repository they apply to.
-
-```powershell
-# Backend
-cd backend
-gofmt -w <changed-go-files>
-go test ./...
-go vet ./...
-
-# Frontend
-cd ../frontend
-npm run lint
-npm test
-npm run build
-```
-
-If schema/repository integration behavior changes, use only a guarded `_test`
-database as documented in [`TESTING.md`](./TESTING.md) (Docker Compose testdb,
-not hosted Supabase):
-
-```powershell
-cd backend
-go test ./internal/repository -tags=integration
-```
-
-Report checks that could not be run. Do not apply migrations to hosted
-development or production databases without explicit authorization.
-
----
-
-## Suggested prompt for the next session
-
-```text
-Work in the Yeetcraft repository only.
-
-Read docs/CHARACTERS_AND_BOSS_NEMESIS.md, docs/ARCHITECTURE.md,
-docs/API.md, and docs/TESTING.md first. Inspect git status and current source
-before editing.
-
-Implement only the canonical character metadata work package:
-- add the additive PostgreSQL character model and migration;
-- backfill existing hardcoded character metadata without committing real GUIDs;
-- add the public roster read;
-- migrate frontend character display to API-backed data;
-- preserve player-level aggregate stats, roles fallback, manual editing,
-  routing, and offline behavior;
-- add/update tests and documentation.
-
-Do not implement companion ingest, per-character stats, encounters, death
-events, or Nemesis Boss UI in this task. Do not commit or push unless asked.
-Run and report backend/frontend validation.
-```
-
+- Backend: `backend/db/migrations/003_characters.sql`,
+  `backend/db/migrations/008_encounter_and_cause_name_catalogs.sql`,
+  `backend/internal/repository/players.go`,
+  `backend/internal/repository/public_events.go` (`GetNemesisBoss`),
+  `backend/internal/handler/players.go`, `backend/internal/handler/public_events.go`
+- Frontend: `frontend/src/hooks/usePlayerRoster.ts`,
+  `frontend/src/hooks/usePublicEvents.ts` (`useNemesisBoss`),
+  `frontend/src/data/player-characters.ts`,
+  `frontend/src/utils/player-characters.ts`,
+  `frontend/src/components/ui/CharacterTag.tsx`,
+  `frontend/src/components/profile/` (`NemesisBossCard.tsx`)
+- Tests: `backend/internal/handler/players_test.go`,
+  `backend/internal/handler/public_events_test.go`,
+  `backend/internal/repository/players_integration_test.go`,
+  `backend/internal/repository/public_events_integration_test.go`
+  (`TestNemesisBossCountsAcrossAltsAndBreaksTies`),
+  `frontend/src/hooks/usePlayerRoster.test.tsx`,
+  `frontend/src/components/profile/NemesisBossCard.test.tsx`

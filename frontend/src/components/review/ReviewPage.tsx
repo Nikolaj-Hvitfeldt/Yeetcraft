@@ -1,8 +1,14 @@
-import { useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useWriteAccess } from '../../hooks/useWriteAccess'
+import {
+  INVALID_EDITOR_LINK_MESSAGE,
+  useAccessLinkRejected,
+  useWriteAccess,
+} from '../../hooks/useWriteAccess'
 import { useReviewQueue } from '../../hooks/useReview'
 import { cn } from '../../utils/cn'
+import { readReviewFilters } from '../../utils/activity'
+import { countOpenItems } from '../../utils/review-format'
 import { BackButton } from '../ui/BackButton'
 import { DeathEventsPanel } from './DeathEventsPanel'
 import { ReviewQueuePanel } from './ReviewQueuePanel'
@@ -13,16 +19,17 @@ const REVIEW_TABS: readonly ReviewTab[] = ['deaths', 'held']
 
 /**
  * Editor-only Review page (Phase 5): reclassify uploaded deaths and fix held
- * companion uploads. Unlocked by the shared `?token=` link like every edit.
+ * companion uploads. Unlocked by the shared `#token=` editor link like every edit.
  */
 export function ReviewPage() {
   const canWrite = useWriteAccess()
+  const linkRejected = useAccessLinkRejected()
   const [searchParams, setSearchParams] = useSearchParams()
   const tab: ReviewTab = searchParams.get('tab') === 'held' ? 'held' : 'deaths'
+  // Filters from editor links on the public event views, read once on open.
+  const [initialFilters] = useState(() => readReviewFilters(searchParams))
   const openQueue = useReviewQueue('open', { enabled: canWrite })
-  const heldCount = openQueue.data
-    ? Object.values(openQueue.data.openCounts).reduce((sum, count) => sum + count, 0)
-    : null
+  const heldCount = openQueue.data ? countOpenItems(openQueue.data.openCounts) : null
 
   function selectTab(next: ReviewTab) {
     setSearchParams(next === 'held' ? { tab: 'held' } : {}, { replace: true })
@@ -67,7 +74,9 @@ export function ReviewPage() {
           role="alert"
           className="rounded-md border border-border-subtle bg-surface-base px-2xl py-4xl text-center text-sm text-text-secondary"
         >
-          Reviewing deaths is for editors. Open the shared editor link on this device to unlock it.
+          {linkRejected
+            ? INVALID_EDITOR_LINK_MESSAGE
+            : 'Reviewing deaths is for editors. Open the shared editor link on this device to unlock it.'}
         </div>
       ) : (
         <>
@@ -117,7 +126,11 @@ export function ReviewPage() {
             id={tab === 'deaths' ? 'review-panel-deaths' : 'review-panel-held'}
             aria-labelledby={tab === 'deaths' ? 'review-tab-deaths' : 'review-tab-held'}
           >
-            {tab === 'deaths' ? <DeathEventsPanel /> : <ReviewQueuePanel />}
+            {tab === 'deaths' ? (
+              <DeathEventsPanel initialFilters={initialFilters} />
+            ) : (
+              <ReviewQueuePanel />
+            )}
           </div>
         </>
       )}

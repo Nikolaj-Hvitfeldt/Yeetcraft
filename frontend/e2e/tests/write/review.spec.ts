@@ -4,7 +4,7 @@ import { resetAndVerifyBaseline, tryResetAndVerifyBaseline } from '../../helpers
 import { SEB_GUID, UNKNOWN_GUID, uploadDeaths } from '../../helpers/companion'
 import { E2E_API_BASE_URL } from '../../helpers/constants'
 import { requireE2EEnvironment } from '../../helpers/env'
-import { DUNGEON_ALPHA, buildTokenUnlockPath } from '../../helpers/fixtures'
+import { DUNGEON_ALPHA, REVIEW_PATH, buildTokenUnlockPath } from '../../helpers/fixtures'
 import { getSebAlpha } from '../../helpers/stats'
 
 async function sebAlpha(request: APIRequestContext): Promise<{ deaths: number; yeets: number }> {
@@ -14,7 +14,6 @@ async function sebAlpha(request: APIRequestContext): Promise<{ deaths: number; y
 
 test.describe.configure({ mode: 'serial' })
 
-const REVIEW_PATH = '/review'
 // `UNKNOWN_GUID` as the Review page shows it until "Show full ID" is pressed.
 const MASKED_UNKNOWN_GUID = 'Player-9999-…FFFF'
 
@@ -76,7 +75,7 @@ test.describe('review page', () => {
     })
 
     await page.goto(buildTokenUnlockPath(REVIEW_PATH, writeToken))
-    await expect(page).not.toHaveURL(/[?&]token=/)
+    await expect(page).not.toHaveURL(/token=/)
     const card = page.getByRole('article', { name: /Seb/ })
     await expect(card).toBeVisible()
     await expect(card.getByRole('button', { name: 'Death', exact: true })).toHaveAttribute(

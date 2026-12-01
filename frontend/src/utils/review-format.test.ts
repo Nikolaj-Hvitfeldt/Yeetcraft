@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  countOpenItems,
   describeCause,
   describeReprocess,
   displayedCategory,
@@ -8,6 +9,11 @@ import {
 } from './review-format'
 
 describe('review formatting', () => {
+  it('sums open item counts across reason codes', () => {
+    expect(countOpenItems({})).toBe(0)
+    expect(countOpenItems({ unknown_character: 2, unmapped_challenge_map: 3 })).toBe(5)
+  })
+
   it('describes the rank-1 cause from ids only', () => {
     expect(
       describeCause({

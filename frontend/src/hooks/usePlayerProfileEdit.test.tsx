@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from '../utils/api-error'
+import { ApiError, INVALID_EDITOR_LINK_MESSAGE } from '../utils/api-error'
 import type { PlayerStatsResponse } from '../api/types'
 import { usePlayerProfileEdit } from './usePlayerProfileEdit'
 
@@ -238,11 +238,11 @@ describe('usePlayerProfileEdit', () => {
 
     expect(result.current.isEditing).toBe(false)
     expect(result.current.breakdownMode).toBe('browse')
-    expect(result.current.toastMessage).toContain('access link')
+    expect(result.current.toastMessage).toBe(INVALID_EDITOR_LINK_MESSAGE)
 
     rerender(false)
 
-    expect(result.current.toastMessage).toContain('access link')
+    expect(result.current.toastMessage).toBe(INVALID_EDITOR_LINK_MESSAGE)
   })
 
   it('resets edit state when player or season changes', () => {

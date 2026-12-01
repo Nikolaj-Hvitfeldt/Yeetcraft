@@ -33,7 +33,7 @@ The Yeetcraft website must own all post-ingest reclassification so that:
 
 Implementation paths (routes, tables, handlers) are listed in
 [`../../contracts/companion/v1/IMPLEMENTATION_MAP.md`](../../contracts/companion/v1/IMPLEMENTATION_MAP.md)
-(WP5 file map; not implemented). This ADR specifies behavior only.
+(WP5 file map). This ADR specifies behavior only.
 
 ## Verified current behavior
 
@@ -99,13 +99,14 @@ total_mistakes = deaths + yeets
 
 Only the six transitions in the table above are permitted. Requests for any
 other `fromCategory → toCategory` pair are rejected with a stable semantic error
-(planned; not implemented).
+(implemented as **422** `transition_not_allowed`; since all six transitions
+are allowed, only no-ops reach it).
 
 No-op transitions (`death → death`, etc.) are rejected unless replayed through
 the same correction idempotency key (see below), in which case the server
 returns the prior successful outcome.
 
-### Correction request model (planned, not wire schema)
+### Correction request model (not wire schema)
 
 A website correction operates on a single canonical event identified by
 `serverEventId` (UUID returned on ingest accept or duplicate).
@@ -124,7 +125,7 @@ not supply `fromCategory`; mismatches between client assumption and server
 state are resolved via `expectedEventRevision` failure instead of silent
 correction.
 
-**Non-wire example (illustrative only — not companion ingest, not implemented):**
+**Non-wire example (illustrative only — not companion ingest):**
 
 ```json
 {
@@ -149,7 +150,7 @@ correction.
 
 ### Audit record
 
-Every successful correction appends an immutable audit row (planned table;
+Every successful correction appends an immutable audit row (implemented as `death_event_corrections`;
 paths in [`../../contracts/companion/v1/IMPLEMENTATION_MAP.md`](../../contracts/companion/v1/IMPLEMENTATION_MAP.md))
 containing at minimum:
 
@@ -184,7 +185,7 @@ revision for that player × season × dungeon cell (specified in
 | Known `idempotencyKey` with identical request body | Return stored prior outcome (HTTP 200); no duplicate aggregate delta |
 | Known `idempotencyKey` with different body | **409** `correction_idempotency_conflict` |
 | `expectedEventRevision` stale | **409** `stale_event_revision` |
-| Disallowed transition | **422** with stable semantic code (planned) |
+| Disallowed transition | **422** `transition_not_allowed` |
 
 Correction idempotency is independent of ingest `batchId` / `clientEventId`
 idempotency.

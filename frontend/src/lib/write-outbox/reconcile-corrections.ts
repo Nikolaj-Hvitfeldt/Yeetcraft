@@ -5,7 +5,8 @@ import type { CorrectDeathEventContext } from './types'
 
 /**
  * A correction changed (or may have changed) an event and its aggregate cell:
- * refetch the review feed and every aggregate read that shows the cell.
+ * refetch the review feed, every aggregate read that shows the cell, and the
+ * public event views.
  */
 export async function invalidateCorrectionQueries(
   queryClient: QueryClient,
@@ -20,6 +21,10 @@ export async function invalidateCorrectionQueries(
       queryKeys.seasonLeaders(context.seasonId),
       queryKeys.seasonDungeons(context.seasonId),
       queryKeys.dungeonLeaderboard(context.seasonId, context.dungeonId),
+      // Public event views (Phase 7) show the category, or hide ignored events.
+      queryKeys.publicDeathsRoot(),
+      queryKeys.publicRunsRoot(),
+      queryKeys.nemesisBossRoot(),
     ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
   )
 }

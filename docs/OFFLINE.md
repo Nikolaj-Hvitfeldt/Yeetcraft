@@ -29,7 +29,10 @@ Vercel cache headers (`frontend/vercel.json`): long-cache hashed `/assets/*`; `m
   queries skip Zod, so a cache written by a bundle with other schemas or query
   keys is discarded on restore. Deploys that change neither keep the cache.
 - Persisted roots: seasons, leaders, dungeons, player roster (`players` /
-  `player-roster`), player stats, dungeon leaderboard
+  `player-roster`), player stats, dungeon leaderboard, and the Phase 7 public
+  event views (`public-deaths`, `public-runs`, `nemesis-boss`; GUID-free, so
+  safe to store). Adding them changed `query-keys.ts`, so the first deploy with
+  Phase 7 discards each browser's saved cache once (the buster above).
 - `networkMode: 'offlineFirst'`
 - Stale time ~5 minutes; GC ~24 hours
 
@@ -40,6 +43,14 @@ Vercel cache headers (`frontend/vercel.json`): long-cache hashed `/assets/*`; `m
 ### 4. Write outbox
 
 Pending `PATCH /api/stats/batch` payloads are queued locally and flushed when online. UI surfaces pending/failed/conflict sync via `PendingSyncStatus` and `WriteOutboxSyncListener`.
+
+- **Offline saves.** The stats save mutation (`hooks/useSetPlayerStats.ts`)
+  uses `networkMode: 'always'`, so it runs while the browser is offline
+  instead of being paused by TanStack Query. The request fails with a network
+  error and the edit is queued in the outbox at once: the profile shows "Saved
+  locally — waiting to sync", the editor can edit again, and the edit survives
+  closing or reloading the tab. Death reclassifications on the Review page are
+  queued in the outbox directly and never go through a paused mutation.
 
 - **Auth scope.** Each write stores `authScope`, a SHA-256 fingerprint
   (`sha256:<hex>`) of the write key it was queued under, never the key itself.
@@ -52,7 +63,10 @@ Pending `PATCH /api/stats/batch` payloads are queued locally and flushed when on
   After a change a tab posts on the `yeetcraft-outbox` BroadcastChannel; other
   tabs re-read, overlay queued edits on their caches, and refetch what a synced
   write touched. Only one tab sends at a time (lock `yeetcraft-outbox-sync`),
-  and each write is re-read and claimed just before it is sent.
+  and each write is re-read and claimed just before it is sent. After a failed
+  send, re-reading the write and recording the failure (backoff, `failed` or
+  `conflict`) happen in one critical section, so an edit another tab makes
+  after the failure is never given the old send's status.
 - **Syncing lease.** A `syncing` write carries a lease (owner tab, expiry). A
   newly opened tab no longer resets it to `pending`. A tab that holds the sync
   lock releases `syncing` writes left behind by a closed tab; without
@@ -84,10 +98,10 @@ Write statuses (`frontend/src/lib/write-outbox/types.ts`):
 #### Revision-protected edits (ADR 002, frontend side)
 
 [ADR 002](./adr/002-revision-protected-adjustment-ledger.md) makes stats edits
-compare-and-set. The frontend side is implemented. The backend side ships
-separately. Every field below is **optional**, so the client also works
-against a backend without revision support: no revision on reads means no
-`expectedRevision` on writes.
+compare-and-set. Both sides are implemented (backend in Phase 3, frontend in
+Phase 4). Every field below is still **optional** in the schemas, so the client
+also works against a backend without revision support: no revision on reads
+means no `expectedRevision` on writes.
 
 - **Editor reads.** Each `dungeons[]` row of the player stats responses may
   carry `revision` (a non-negative integer for the player × season × dungeon

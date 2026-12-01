@@ -12,6 +12,7 @@ import {
   useWriteAccess,
 } from '../../hooks'
 import { usePageConnection } from '../../hooks/usePageConnectionState'
+import { INVALID_EDITOR_LINK_MESSAGE, useAccessLinkRejected } from '../../hooks/useWriteAccess'
 import { useSetPlayerStatsOutboxStatus } from '../../hooks/useWriteOutboxStatus'
 import { hasRecoverableQueryError } from '../../lib/query-defaults'
 import { retryOutboxSync } from '../../lib/write-outbox/sync'
@@ -28,6 +29,10 @@ import { isNotFoundApiError } from '../../utils/api-error'
 import { HomeNavigation } from '../home/HomeNavigation'
 import { DungeonBreakdownSection } from './DungeonBreakdownSection'
 import { NemesisCard } from './NemesisCard'
+import { NemesisBossCard } from './NemesisBossCard'
+import { ActivityLinks } from '../activity/ActivityLinks'
+import { useNemesisBoss } from '../../hooks/usePublicEvents'
+import { buildActivityPath } from '../../utils/activity'
 import { PlayerProfileHeader } from './PlayerProfileHeader'
 import { BackButton } from '../ui/BackButton'
 import {
@@ -61,8 +66,14 @@ export function PlayerProfile() {
   } = usePlayerStatsBySlug(playerSlugParam, selectedSeasonId, { enabled: isSeasonReady })
 
   const { data: playerRoster } = usePlayerRoster()
+  // Secondary card: hidden while loading, on error, and when there is no
+  // encounter-backed data (null), so it never shows placeholder numbers.
+  const { data: nemesisBoss } = useNemesisBoss(playerStats?.player.id, selectedSeasonId, {
+    enabled: isSeasonReady,
+  })
 
   const canWrite = useWriteAccess()
+  const linkRejected = useAccessLinkRejected()
 
   const {
     breakdownMode,
@@ -266,6 +277,32 @@ export function PlayerProfile() {
                 nemesis.dungeon,
               )}
             />
+          ) : null}
+
+          {nemesisBoss ? (
+            <NemesisBossCard
+              nemesisBoss={nemesisBoss}
+              deathsPath={buildActivityPath(playerStats.season, 'deaths', {
+                player: playerStats.player,
+                dungeon: nemesisBoss.dungeon,
+              })}
+            />
+          ) : null}
+
+          <ActivityLinks
+            label={`${playerStats.player.displayName}'s events`}
+            season={playerStats.season}
+            filters={{ player: playerStats.player }}
+            review={{ playerId: playerStats.player.id }}
+          />
+
+          {!canWrite && linkRejected ? (
+            <p
+              role="status"
+              className="rounded-md border border-border-subtle bg-surface-base px-lg py-md text-sm text-text-secondary"
+            >
+              {INVALID_EDITOR_LINK_MESSAGE}
+            </p>
           ) : null}
 
           <DungeonBreakdownSection
