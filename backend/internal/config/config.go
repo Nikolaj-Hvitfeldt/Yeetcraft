@@ -27,7 +27,8 @@ const (
 type Config struct {
 	Server   ServerConfig
 	Database DatabaseConfig
-	// APIKey protects browser writes (PATCH /api/stats/batch, website corrections).
+	// APIKey protects browser writes and editor review routes. Empty or shorter than
+	// middleware.MinAPIKeyLength (32) fails closed with 503.
 	APIKey string
 	// CompanionAPIKey protects companion ingest only. It is never interchangeable with
 	// APIKey; empty fails closed with 503 on the ingest route.

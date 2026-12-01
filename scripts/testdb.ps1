@@ -81,7 +81,7 @@ switch ($Command) {
         Write-Host "TEST_DATABASE_URL=$($env:TEST_DATABASE_URL)"
         Write-Host 'These apply inside this script. For Playwright in the same shell, run:'
         Write-Host '  . .\scripts\testdb-env.ps1'
-        Write-Host '  $env:API_KEY = ''e2e-test-token'''
-        Write-Host '  $env:E2E_WRITE_TOKEN = ''e2e-test-token'''
+        Write-Host '  $env:API_KEY = ''e2e-test-token-not-a-secret-00000000'''
+        Write-Host '  $env:E2E_WRITE_TOKEN = ''e2e-test-token-not-a-secret-00000000'''
     }
 }

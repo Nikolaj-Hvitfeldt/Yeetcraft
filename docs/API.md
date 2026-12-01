@@ -64,13 +64,15 @@ Empty `seasonId` on optional query params resolves to the current season (`is_cu
 
 ## Write authentication
 
-\*Write auth requires a non-empty `API_KEY` on the server.
+\*Write auth requires an `API_KEY` of at least 32 characters on the server
+(generate one with `openssl rand -hex 32`), the same rule as `COMPANION_API_KEY`.
 
-- An empty or missing `API_KEY` does **not** open writes — the server returns **503** on mutation requests (fail-closed).
+- An empty, missing, or shorter `API_KEY` does **not** open writes — the server returns **503** on every `API_KEY` route (fail-closed) and logs a warning at startup. Failed attempts are not rate limited, so the key length is what makes guessing infeasible.
 - The frontend unlocks editing via `?token=` on page URLs (stored in `localStorage`, then stripped from the URL).
-- `PATCH` requests send `X-API-Key`. The backend also accepts `Authorization: Bearer <token>`.
+- `PATCH` requests send `X-API-Key`. The backend also accepts `Authorization: Bearer <token>` (scheme matched case-insensitively). A non-empty Bearer token takes precedence over `X-API-Key`; an empty Bearer token or another scheme falls back to `X-API-Key`.
 - Query `?token=` on **API** routes is **not** supported.
-- Token comparison uses constant-time equality.
+- Token comparison uses constant-time equality of SHA-256 digests, so timing reveals neither the key nor its length.
+- JSON bodies on `API_KEY` routes are limited to **64 KiB**; larger bodies return **413** `Payload Too Large`.
 
 ### Batch body
 
@@ -82,7 +84,10 @@ Empty `seasonId` on optional query params resolves to the current season (`is_cu
 }
 ```
 
-Validation includes UUID format, at least one dungeon update, no duplicate dungeon IDs, and non-negative deaths/yeets.
+Validation includes UUID format, 1–64 dungeon updates, no duplicate dungeon IDs
+(compared case-insensitively; the server lowercases every ID), and deaths/yeets
+from 0 to 1,000,000. Violations return **400**, as does a database numeric
+overflow (SQLSTATE `22003`).
 
 The values are **absolute entered totals**. Since Phase 3 the server does not
 store them directly: per player × season × dungeon cell it replaces one manual
@@ -371,3 +376,22 @@ Do not enable companion writes in production until the frontend sends
 ## CORS
 
 `CORS_ALLOWED_ORIGINS` is a comma-separated allowlist. Defaults cover local Vite/E2E origins. Production must include the deployed frontend origin.
+
+Every response carries `Vary: Origin` (with an allowed, disallowed, or no
+`Origin`), so shared and browser caches never serve a response fetched without
+CORS headers to the allowed frontend.
+
+## Server behaviour
+
+- **Timeouts:** read header 5 s, read 15 s, write 30 s, idle 60 s, so slow
+  clients cannot hold connections open.
+- **Shutdown:** on `SIGINT`/`SIGTERM` the server stops accepting connections and
+  waits up to 20 s for in-flight requests (then force-closes any left) before
+  closing the database pool.
+- **Panics:** a handler panic returns **500** `{ "error", "message" }` and logs
+  the panic with its stack. If the handler had already started its response, the
+  panic is logged and the connection is aborted (no second body), so a truncated
+  response never looks complete to the client.
+- **Logs:** unexpected database errors are logged by SQLSTATE, constraint, and
+  table only; PostgreSQL message and detail text (which can quote row values
+  such as character GUIDs) is never logged.
