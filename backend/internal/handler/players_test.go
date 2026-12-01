@@ -35,7 +35,7 @@ func TestListPlayersReturnsRoster(t *testing.T) {
 					Characters: []repository.CharacterRosterEntry{
 						{
 							ID:           "eeee0004-0000-4000-8000-000000000001",
-							Name:         "MostDope",
+							Name:         "Testchar A1",
 							Realm:        &realm,
 							Region:       &region,
 							ClassKey:     &classKey,
@@ -64,7 +64,7 @@ func TestListPlayersReturnsRoster(t *testing.T) {
 	if len(payload.Players) != 1 {
 		t.Fatalf("expected one player, got %#v", payload.Players)
 	}
-	if len(payload.Players[0].Characters) != 1 || payload.Players[0].Characters[0].Name != "MostDope" {
+	if len(payload.Players[0].Characters) != 1 || payload.Players[0].Characters[0].Name != "Testchar A1" {
 		t.Fatalf("unexpected characters payload: %#v", payload.Players[0].Characters)
 	}
 	if strings.Contains(recorder.Body.String(), "guid") {

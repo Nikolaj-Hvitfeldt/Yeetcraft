@@ -47,7 +47,7 @@ Empty `seasonId` on optional query params resolves to the current season (`is_cu
       "characters": [
         {
           "id": "<uuid>",
-          "name": "MostDope",
+          "name": "Testchar A1",
           "realm": null,
           "region": null,
           "classKey": "warlock",
@@ -223,7 +223,7 @@ write; no `?token=` on API routes. Errors use `{ "error", "message" }`.
       "ordinal": 0,
       "encounterId": 2093,
       "player": { "id": "<uuid>", "displayName": "Seb" },
-      "character": { "id": "<uuid>", "name": "MostDope", "classKey": "warlock" },
+      "character": { "id": "<uuid>", "name": "Testchar A1", "classKey": "warlock" },
       "season": { "id": "<uuid>", "name": "..." },
       "dungeon": { "id": "<uuid>", "name": "...", "shortName": null },
       "run": { "id": "<uuid>", "keystoneLevel": 12, "startedAt": "2025-03-01T20:00:00Z", "challengeMapId": 9001 },

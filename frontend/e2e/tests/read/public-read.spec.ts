@@ -33,7 +33,9 @@ test.describe('public read smoke', () => {
     await expect(page.getByRole('link', { name: DUNGEON_ALPHA.name })).toBeVisible()
 
     await expect(page.getByRole('button', { name: 'Edit Stats' })).toHaveCount(0)
-    await expect(page.getByText(/shared link|enter.*token|access link/i)).toHaveCount(0)
+    await expect(
+      page.getByText(/shared link|enter.*token|access link|editor link is no longer valid/i),
+    ).toHaveCount(0)
 
     await assertNoAuthorizationError(page)
 

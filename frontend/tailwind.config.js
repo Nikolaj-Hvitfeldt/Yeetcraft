@@ -50,6 +50,8 @@ export default {
       textColor: {
         accent: {
           primary: 'var(--color-accent-primary-text)',
+          // Text on a `bg-accent-primary` fill, per theme (WCAG AA).
+          'on-primary': 'var(--color-accent-on-primary)',
         },
       },
       fontFamily: {

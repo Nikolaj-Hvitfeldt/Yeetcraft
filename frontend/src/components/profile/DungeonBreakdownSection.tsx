@@ -86,7 +86,7 @@ export function DungeonBreakdownSection({
                   type="button"
                   disabled={isSaving}
                   onClick={onDone}
-                  className="inline-flex items-center gap-[6px] rounded-[20px] border border-transparent bg-accent-primary px-lg py-[7px] text-[13px] font-semibold text-background-default outline-none transition-colors focus-visible:border-background-default disabled:opacity-40"
+                  className="inline-flex items-center gap-[6px] rounded-[20px] border border-transparent bg-accent-primary px-lg py-[7px] text-[13px] font-semibold text-accent-on-primary outline-none transition-colors focus-visible:border-background-default disabled:opacity-40"
                 >
                   <span aria-hidden="true">✓</span>
                   Done

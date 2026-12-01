@@ -133,7 +133,7 @@ describe('PlayerProfile character tags', () => {
           rosterPlayer('p-seb', 'Seb', [
             {
               id: 'c-1',
-              name: 'MostDope',
+              name: 'Testchar A1',
               realm: null,
               region: null,
               classKey: 'warlock',
@@ -157,7 +157,7 @@ describe('PlayerProfile character tags', () => {
     renderProfile('seb')
 
     expect(screen.getByText('2 characters tracked this season')).toBeInTheDocument()
-    expect(screen.getByText('MostDope')).toBeInTheDocument()
+    expect(screen.getByText('Testchar A1')).toBeInTheDocument()
     expect(screen.getByText('ApiAlt')).toBeInTheDocument()
   })
 
@@ -179,7 +179,7 @@ describe('PlayerProfile character tags', () => {
     renderProfile('empty')
 
     expect(screen.getByText('0 characters tracked this season')).toBeInTheDocument()
-    expect(screen.queryByText('MostDope')).not.toBeInTheDocument()
+    expect(screen.queryByText('Testchar A1')).not.toBeInTheDocument()
   })
 
   it('keeps a synthetic tag for guest and unknown players', () => {

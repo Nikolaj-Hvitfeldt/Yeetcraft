@@ -29,4 +29,4 @@ export function usePendingLinkToken(): boolean {
   return useSyncExternalStore(subscribe, hasPendingLinkToken)
 }
 
-export const INVALID_EDITOR_LINK_MESSAGE = 'This editor link is no longer valid. Ask for a new one.'
+export { INVALID_EDITOR_LINK_MESSAGE } from '../utils/api-error'

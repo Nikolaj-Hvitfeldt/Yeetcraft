@@ -556,6 +556,99 @@ export async function claimWriteForSync(
   })
 }
 
+export type SyncFailure = {
+  message: string
+  /** The server called the sent revision stale (`stale_revision` and the like). */
+  revisionConflict: boolean
+  /** A network, timeout or 5xx failure worth an automatic retry. */
+  retryable: boolean
+  /** Attempts after which a retryable failure is `failed` instead of retried. */
+  maxAttempts: number
+  /** Backoff before the next automatic attempt, given the attempts made. */
+  retryDelayMs: (attempts: number) => number
+}
+
+export type SyncFailureResult =
+  /** The sent write is now in `conflict` (as stored). */
+  | { kind: 'conflict'; write: PendingWrite }
+  /** Gone, replaced, or edited while in flight: left queued, no failure recorded. */
+  | { kind: 'changed' }
+  | { kind: 'failed' }
+  | { kind: 'retry' }
+
+/**
+ * Record a failed send of `sent`. Reading the stored write and updating its
+ * status happen in one critical section, so an edit another tab makes after
+ * the failure is never given this send's status: it is either seen here (and
+ * left queued) or applied after the status was recorded.
+ */
+export async function recordSyncFailure(
+  sent: PendingWrite,
+  sentVersion: number,
+  failure: SyncFailure,
+): Promise<SyncFailureResult> {
+  return mutateOutbox<SyncFailureResult>((writes) => {
+    const current = writes.find((write) => write.dedupeKey === sent.dedupeKey)
+    const nextAttempts = sent.attempts + 1
+    const patchCurrent = (patch: WriteBookkeepingPatch): PendingWrite[] =>
+      writes.map((write) =>
+        current && write.id === current.id
+          ? withoutLease({ ...write, ...patch, updatedAt: new Date().toISOString() })
+          : write,
+      )
+
+    // Checked before the "changed during sync" branch: the server rejected the
+    // whole batch as stale, and rows merged in mid-flight keep the same stale
+    // baseline, so the write must not go back to pending for a blind resend.
+    // Only the write that was sent can be in conflict: a write created under
+    // the same key while the request was in flight was never sent.
+    if (current && current.id === sent.id && failure.revisionConflict) {
+      const next = patchCurrent({
+        status: 'conflict',
+        attempts: nextAttempts,
+        lastError: failure.message,
+        nextAttemptAt: undefined,
+      })
+      const write = next.find((entry) => entry.id === current.id) as PendingWrite
+      return { writes: next, result: { kind: 'conflict', write } }
+    }
+
+    // Not the exact content that was sent: another write now holds the key, or
+    // its version moved (a counter, unlike a timestamp, can't miss an edit
+    // made in the same millisecond the send started).
+    if (!current || current.id !== sent.id || getWriteVersion(current) !== sentVersion) {
+      if (current?.id === sent.id && current.status === 'syncing') {
+        return { writes: patchCurrent({ status: 'pending' }), result: { kind: 'changed' } }
+      }
+      return { result: { kind: 'changed' } }
+    }
+
+    if (!failure.retryable || nextAttempts >= failure.maxAttempts) {
+      return {
+        writes: patchCurrent({
+          status: 'failed',
+          attempts: nextAttempts,
+          lastError: failure.message,
+          nextAttemptAt: undefined,
+        }),
+        result: { kind: 'failed' },
+      }
+    }
+
+    // Back off without holding up the loop (or the cross-tab lock): the write
+    // stays pending and the retry timer sends it once `nextAttemptAt` passes.
+    return {
+      writes: patchCurrent({
+        status: 'pending',
+        attempts: nextAttempts,
+        lastError: failure.message,
+        nextAttemptAt: Date.now() + failure.retryDelayMs(nextAttempts),
+      }),
+      result: { kind: 'retry' },
+    }
+  })
+}
+
 export type CompleteSyncResult =
   | { removed: true }
   /** The write changed (or was replaced) while in flight; `current` holds its dedupe key now. */

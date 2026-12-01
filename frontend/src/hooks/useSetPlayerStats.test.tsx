@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PlayerStatsResponse } from '../api/types'
 import { queryKeys } from '../lib/query-keys'
 import {
@@ -117,6 +117,29 @@ describe('useSetPlayerStats revision handling (ADR 002)', () => {
     const write = findSetPlayerStatsWrite('p1', 's1')
     expect(write?.status).toBe('conflict')
     expect(write?.payload.stats).toContainEqual(request.stats[0])
+  })
+
+  describe('while the browser is offline', () => {
+    afterEach(() => {
+      onlineManager.setOnline(true)
+    })
+
+    it('queues the save in the outbox instead of pausing the mutation', async () => {
+      onlineManager.setOnline(false)
+      fetchSetStatsBatch.mockRejectedValue(new ApiError('network', 'Failed to fetch'))
+      const { queryClient, result } = setup()
+
+      await act(async () => {
+        await result.current.mutateAsync(request).catch(() => undefined)
+      })
+
+      expect(result.current.isPaused).toBe(false)
+      expect(fetchSetStatsBatch).toHaveBeenCalled()
+      const write = findSetPlayerStatsWrite('p1', 's1')
+      expect(write?.status).toBe('pending')
+      expect(write?.payload).toEqual(request)
+      expect(cachedDungeon(queryClient)?.deaths).toBe(2)
+    })
   })
 
   it('keeps optimistic totals when a retryable failure is queued normally', async () => {

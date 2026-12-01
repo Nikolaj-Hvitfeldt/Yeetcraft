@@ -166,13 +166,16 @@ const STABLE_CODE_MESSAGES: Record<string, string> = {
     'This change was already used for a different correction. Discard it and choose again.',
 }
 
+/** Shown when the API rejects the editor key (401), as a toast or on the page. */
+export const INVALID_EDITOR_LINK_MESSAGE = 'This editor link is no longer valid. Ask for a new one.'
+
 export function getUserFacingErrorMessage(error: unknown): string {
   const codeMessage = isApiError(error) && error.code ? STABLE_CODE_MESSAGES[error.code] : undefined
   if (codeMessage) return codeMessage
 
   switch (getApiErrorKind(error)) {
     case 'auth':
-      return 'Your access link may have expired. Check the shared link and try again.'
+      return INVALID_EDITOR_LINK_MESSAGE
     case 'forbidden':
       return 'You do not have permission to view this data.'
     case 'not_found':

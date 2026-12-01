@@ -15,6 +15,7 @@ import {
   claimWriteForSync,
   completeSyncedWrite,
   getOutboxWrites,
+  recordSyncFailure,
   refreshOutboxFromStorage,
   releaseOrphanedSyncingWrites,
   resetFailedWritesForManualRetry,
@@ -108,20 +109,6 @@ async function runWithOptionalLock(task: () => Promise<void>): Promise<void> {
   await task()
 }
 
-/**
- * True when `current` is not the exact content that was sent: a different
- * write now holds the dedupe key (removed and recreated), or its version
- * moved. A counter, unlike a millisecond timestamp, can't miss an edit made
- * in the same millisecond the sync started.
- */
-function changedSinceSend(current: PendingWrite, sent: PendingWrite, sentVersion: number): boolean {
-  return current.id !== sent.id || getWriteVersion(current) !== sentVersion
-}
-
-function findCurrent(sent: PendingWrite): PendingWrite | undefined {
-  return getOutboxWrites().find((write) => write.dedupeKey === sent.dedupeKey)
-}
-
 async function invalidateWriteQueries(
   queryClient: QueryClient,
   write: PendingWrite,
@@ -210,54 +197,21 @@ async function handleSyncError(
     return
   }
 
-  await refreshOutboxFromStorage()
-  const current = findCurrent(write)
-  const message = getUserFacingErrorMessage(error)
-  const nextAttempts = write.attempts + 1
+  // One critical section re-reads the write and records the failure, so
+  // another tab's edit can't land in between and inherit this send's status.
+  const result = await recordSyncFailure(write, sentVersion, {
+    message: getUserFacingErrorMessage(error),
+    revisionConflict: isRevisionConflictError(error),
+    retryable: isRetryableError(error),
+    maxAttempts: MAX_AUTO_SYNC_ATTEMPTS,
+    retryDelayMs: getRetryDelayMs,
+  })
 
-  // Checked before the "changed during sync" branch: the server rejected the
-  // whole batch as stale, and rows merged in mid-flight keep the same stale
-  // baseline, so the write must not go back to pending for a blind resend.
-  // Only the write that was sent can be in conflict: a write created under the
-  // same key while the request was in flight was never sent.
-  if (current && current.id === write.id && isRevisionConflictError(error)) {
+  if (result.kind === 'conflict') {
     // Keep the payload for review; drop the optimistic overlay by
     // refetching so the user sees the newer server totals.
-    await updateWrite(current.id, {
-      status: 'conflict',
-      attempts: nextAttempts,
-      lastError: message,
-      nextAttemptAt: undefined,
-    })
-    await invalidateWriteQueries(queryClient, current)
-    return
+    await invalidateWriteQueries(queryClient, result.write)
   }
-
-  if (!current || changedSinceSend(current, write, sentVersion)) {
-    if (current?.id === write.id && current.status === 'syncing') {
-      await updateWrite(current.id, { status: 'pending' })
-    }
-    return
-  }
-
-  if (!isRetryableError(error) || nextAttempts >= MAX_AUTO_SYNC_ATTEMPTS) {
-    await updateWrite(write.id, {
-      status: 'failed',
-      attempts: nextAttempts,
-      lastError: message,
-      nextAttemptAt: undefined,
-    })
-    return
-  }
-
-  // Back off without holding up the loop (or the cross-tab lock): the write
-  // stays pending and the retry timer sends it once `nextAttemptAt` passes.
-  await updateWrite(write.id, {
-    status: 'pending',
-    attempts: nextAttempts,
-    lastError: message,
-    nextAttemptAt: Date.now() + getRetryDelayMs(nextAttempts),
-  })
 }
 
 async function processWrite(
