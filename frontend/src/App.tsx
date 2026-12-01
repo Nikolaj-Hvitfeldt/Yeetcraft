@@ -20,6 +20,9 @@ const ReviewPage = lazyWithReload(() =>
 const DungeonDetail = lazyWithReload(() =>
   import('./components/dungeon').then((module) => ({ default: module.DungeonDetail })),
 )
+const ActivityPage = lazyWithReload(() =>
+  import('./components/activity').then((module) => ({ default: module.ActivityPage })),
+)
 
 function RouteFallback() {
   return <LoadingSpinner />
@@ -58,6 +61,22 @@ export function App() {
               element={
                 <Suspense fallback={<RouteFallback />}>
                   <DungeonDetail />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/:seasonSlug/deaths"
+              element={
+                <Suspense fallback={<RouteFallback />}>
+                  <ActivityPage view="deaths" />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/:seasonSlug/runs"
+              element={
+                <Suspense fallback={<RouteFallback />}>
+                  <ActivityPage view="runs" />
                 </Suspense>
               }
             />

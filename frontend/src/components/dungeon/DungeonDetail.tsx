@@ -23,6 +23,7 @@ import {
 } from '../../utils/dungeon-stats'
 import { getDungeonBannerImage, resolveDungeonBannerSeasonKey } from '../../utils/dungeon-image'
 import { BackButton } from '../ui/BackButton'
+import { ActivityLinks } from '../activity/ActivityLinks'
 import { AchievementsSection } from './AchievementsSection'
 import { DungeonHeroSection } from './DungeonHeroSection'
 import { DungeonLeaderboardSection } from './DungeonLeaderboardSection'
@@ -193,6 +194,15 @@ export function DungeonDetail() {
             bannerImageUrl={bannerImageUrl}
             navigationState={locationState}
           />
+
+          {selectedSeason ? (
+            <ActivityLinks
+              label={`${dungeon.name} events`}
+              season={selectedSeason}
+              filters={{ dungeon }}
+              review={{ dungeonId: dungeon.id }}
+            />
+          ) : null}
 
           <div className="grid gap-lg md:grid-cols-3">
             <SpotlightCard
