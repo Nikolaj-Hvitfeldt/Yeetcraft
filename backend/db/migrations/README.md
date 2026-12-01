@@ -4,7 +4,8 @@ Numbered migrations change a hosted database that already exists, in order.
 [`../schema.sql`](../schema.sql) is the fresh-database source of truth and must
 equal the result of all migrations. `TestSchemaSQLMatchesMigrationChain`
 (`internal/repository/migration_integration_test.go`) checks that: it applies
-the frozen pre-005 schema plus 002, 005, 006 and 007 in one scratch schema,
+the frozen pre-005 schema plus 002, 005, 006, 007 and 008 (twice, to prove it
+is idempotent) in one scratch schema,
 applies `schema.sql` in another, and compares tables, columns, constraints,
 indexes, triggers, functions, views and RLS flags.
 
@@ -16,6 +17,7 @@ indexes, triggers, functions, views and RLS flags.
 | `005_companion_ingest_and_adjustment_ledger.sql` | additive | cell `revision`, the adjustment ledger, companion ingest tables, `player_dungeon_totals`, the `legacy_import` baseline with a parity check, and a temporary bridge trigger for the older backend's writes |
 | `006_core_rls_player_slug_and_event_feed_index.sql` | additive, idempotent | RLS on `seasons`, `players`, `dungeons`, `season_dungeons`, `player_dungeon_stats`; stored unique `players.slug`; `death_events (died_at desc, id desc)` index |
 | `007_drop_legacy_stat_columns.sql` | **destructive** | drops `player_dungeon_stats.deaths/yeets`, `increment_player_dungeon_stats`, and the 005 bridge |
+| `008_encounter_and_cause_name_catalogs.sql` | additive, idempotent | `encounters` (dungeon + journal encounter id, name, order), `spell_names`, `creature_names` catalogs with RLS; Phase 7 public event views and Nemesis Boss |
 
 ## How to apply
 
@@ -81,6 +83,29 @@ where totals.player_id = pds.player_id
 
 The new backend creates a `player_dungeon_stats` row for every cell it writes, so
 every changed cell is covered.
+
+## 008 rollout (Phase 7: public event views, Nemesis Boss)
+
+008 only creates three new tables (`create table if not exists`) and enables
+RLS on them. It touches no existing table, so it takes no lock on
+`death_events` or the leaderboard tables and is safe to apply while any
+backend version is serving.
+
+1. Apply 005, 006 and 007 first if they are not applied yet (above).
+2. **Apply 008** (`psql -1 -v ON_ERROR_STOP=1 -f backend/db/migrations/008_encounter_and_cause_name_catalogs.sql`
+   or the Supabase SQL editor). Re-running it is a no-op.
+3. **Deploy the Phase 7 backend.** It must not be deployed before 008:
+   `/api/deaths` and `/api/players/{playerId}/nemesis-boss` join the new
+   tables and would return 500 without them. Every pre-existing route keeps
+   working either way.
+4. **Fill the catalogs** with real data by hand (no route writes them; see
+   [CHARACTERS_AND_BOSS_NEMESIS.md](../../../docs/CHARACTERS_AND_BOSS_NEMESIS.md#encounter-catalog)).
+   Until then the deaths view shows ids ("Spell 1234", "Unnamed boss") and no
+   Nemesis Boss card appears. Committed seed data stays synthetic.
+
+Rollback: deploying the previous backend needs nothing (it never reads the new
+tables). Dropping them is only needed to undo 008 itself:
+`drop table if exists encounters, spell_names, creature_names;`.
 
 ## Local checks
 

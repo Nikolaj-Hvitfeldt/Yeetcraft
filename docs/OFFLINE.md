@@ -29,7 +29,10 @@ Vercel cache headers (`frontend/vercel.json`): long-cache hashed `/assets/*`; `m
   queries skip Zod, so a cache written by a bundle with other schemas or query
   keys is discarded on restore. Deploys that change neither keep the cache.
 - Persisted roots: seasons, leaders, dungeons, player roster (`players` /
-  `player-roster`), player stats, dungeon leaderboard
+  `player-roster`), player stats, dungeon leaderboard, and the Phase 7 public
+  event views (`public-deaths`, `public-runs`, `nemesis-boss`; GUID-free, so
+  safe to store). Adding them changed `query-keys.ts`, so the first deploy with
+  Phase 7 discards each browser's saved cache once (the buster above).
 - `networkMode: 'offlineFirst'`
 - Stale time ~5 minutes; GC ~24 hours
 

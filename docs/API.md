@@ -21,6 +21,9 @@ Yeetcraft exposes a small JSON HTTP API from the Go server (`backend/cmd/server`
 | `GET` | `/api/players/{playerId}/stats?seasonId=` | No | Player stats by dungeon |
 | `GET` | `/api/players/by-slug/{playerSlug}/stats?seasonId=` | No | Player stats by display-name slug |
 | `GET` | `/api/seasons/{seasonId}/dungeons/{dungeonId}/leaderboard` | No | Dungeon leaderboard |
+| `GET` | `/api/deaths?seasonId=&playerId=&dungeonId=&runId=` | No | Recent accepted deaths, GUID-free (Phase 7) |
+| `GET` | `/api/runs?seasonId=&playerId=&dungeonId=` | No | Run history with deaths per run (Phase 7) |
+| `GET` | `/api/players/{playerId}/nemesis-boss?seasonId=` | No | Nemesis Boss for a player (Phase 7) |
 | `PATCH` | `/api/stats/batch` | Yes* | Batch update player dungeon stats (optional `expectedRevision`) |
 | `POST` | `/api/death-events/{eventId}/corrections` | Yes* | Website reclassification of one ingested death event |
 | `GET` | `/api/death-events` | Yes* | Editor feed of ingested deaths (filters, cursor) |
@@ -61,6 +64,124 @@ Empty `seasonId` on optional query params resolves to the current season (`is_cu
 ```
 
 `characters` is always an array (empty when a player has no characters).
+
+## Public event views (Phase 7)
+
+Three public, unauthenticated reads built from canonical companion events.
+They sit next to the leaderboards and never change them: every route above
+keeps its path and JSON shape.
+
+What every public event read guarantees (enforced in
+`internal/repository/public_events.go`, proven by repository and handler
+integration tests over HTTP):
+
+- **Only accepted events.** Held companion uploads (`companion_review_items`,
+  any reason) are never read. Events the editor marked `ignored` are never
+  returned and never counted. `death` and `yeet` both appear, labelled.
+- **No private identifiers.** No character GUID, realm, region, client run or
+  event id (they hash the GUID), fingerprint, event revision, or correction
+  audit. A response carries only what the public roster already shows (player
+  and character names and ids, class) plus random server UUIDs (event, run) and
+  game ids (dungeon, journal encounter, spell, creature).
+- **Season.** Empty `seasonId` means the current season. An unknown season
+  (or no current season) is 404, like the other public reads. A known season
+  or filter with nothing to show is 200 with an empty list.
+- **Paging.** `limit` 1–50 (default 20), newest first, keyset `before` cursor
+  (`nextCursor`, `null` on the last page). An invalid UUID, limit, or cursor
+  is 400.
+- **Names.** Encounter, spell, and creature names come from the
+  owner-maintained catalogs added in migration 008 (`encounters`,
+  `spell_names`, `creature_names`). The companion v1 wire carries ids only, so
+  an id without a catalog row comes back with `name: null` and the website
+  shows the id ("Spell 4321", "NPC 77", "Unnamed boss").
+
+### Recent deaths
+
+`GET /api/deaths?seasonId=&playerId=&dungeonId=&runId=&limit=&before=`
+
+```json
+{
+  "deaths": [
+    {
+      "id": "<uuid>",
+      "category": "death",
+      "diedAt": "2025-03-01T20:10:00Z",
+      "player": { "id": "<uuid>", "displayName": "Seb" },
+      "character": { "id": "<uuid>", "name": "Testchar A1", "classKey": "warlock" },
+      "dungeon": { "id": "<uuid>", "name": "Test Dungeon Alpha", "shortName": "Alpha" },
+      "run": { "id": "<uuid>", "keystoneLevel": 12 },
+      "encounter": { "id": 90011, "name": "Test Boss Alpha One" },
+      "cause": {
+        "sourceType": "spell",
+        "spellId": 1234, "spellName": "Test Searing Bolt",
+        "creatureId": 165251, "creatureName": "Test Gargoyle",
+        "environmentalType": null
+      }
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+`encounter` is `null` for trash. `cause` is the rank-1 cause without damage
+numbers or confidence (`null` when the companion sent none).
+
+### Run history
+
+`GET /api/runs?seasonId=&playerId=&dungeonId=&limit=&before=` (`runId` is
+ignored here).
+
+```json
+{
+  "runs": [
+    {
+      "id": "<uuid>",
+      "startedAt": "2025-03-01T20:00:00Z",
+      "keystoneLevel": 12,
+      "dungeon": { "id": "<uuid>", "name": "Test Dungeon Alpha", "shortName": "Alpha" },
+      "deaths": 2,
+      "yeets": 1,
+      "players": [{ "id": "<uuid>", "displayName": "Martin", "deaths": 1, "yeets": 0 }]
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+- Ordered by run start. A run is known only from an accepted, non-ignored
+  death: a clean run, or one whose deaths are all ignored or held, is not
+  listed.
+- `playerId` / `dungeonId` select runs that contain a matching death; the
+  counts stay run-wide, with `players` (by display name) for the breakdown.
+- **Not available: completed or abandoned.** Companion contract v1 sends no run
+  outcome (no `CHALLENGE_MODE_END` result), so the website does not show one.
+  Adding it needs a coordinated contract change in both repositories.
+- Two companion installations in the same key produce two run rows, for the
+  same reason they would double-count a death
+  ([operating rule](#companion-ingest)).
+
+### Nemesis Boss
+
+`GET /api/players/{playerId}/nemesis-boss?seasonId=` → 404 for an unknown
+player, otherwise:
+
+```json
+{
+  "nemesisBoss": {
+    "encounter": { "id": 90011, "name": "Test Boss Alpha One" },
+    "dungeon": { "id": "<uuid>", "name": "Test Dungeon Alpha", "shortName": "Alpha" },
+    "deaths": 2, "yeets": 1, "totalMistakes": 3,
+    "bossMistakes": 4, "sharePercent": 75,
+    "lastDiedAt": "2025-03-01T20:21:00Z"
+  }
+}
+```
+
+`nemesisBoss` is `null` when the player has no accepted boss death that
+season, or when their top-ranked boss encounter is not in the catalog yet;
+the profile then hides the card. 404 for an unknown player or season.
+`bossMistakes` counts every accepted boss death, catalogued or not. Rules and the tie rule:
+[CHARACTERS_AND_BOSS_NEMESIS.md](./CHARACTERS_AND_BOSS_NEMESIS.md#nemesis-boss-implemented-phase-7).
 
 ## Write authentication
 
@@ -197,7 +318,8 @@ Editor-only routes behind the same `API_KEY` as browser writes, **reads
 included**. Decision: the review queue carries raw character GUIDs, and the
 event feed carries `ignored` events and correction audit, which are editor
 data rather than public leaderboard data. A public event feed can be added
-later as a separate, GUID-free decision. Missing `API_KEY` → 503 like every
+later as a separate, GUID-free decision; Phase 7 did that
+([public event views](#public-event-views-phase-7)). Missing `API_KEY` → 503 like every
 write; no `?token=` on API routes. Errors use `{ "error", "message" }`.
 
 ### Event feed

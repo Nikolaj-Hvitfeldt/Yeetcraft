@@ -6,8 +6,11 @@ import {
   DeathEventPageSchema,
   DeathEventResponseSchema,
   DungeonLeaderboardResponseSchema,
+  NemesisBossResponseSchema,
   PlayerStatsResponseSchema,
   PlayersResponseSchema,
+  PublicDeathPageSchema,
+  PublicRunPageSchema,
   ReprocessResponseSchema,
   ReviewQueueSchema,
   SeasonLeadersResponseSchema,
@@ -240,4 +243,42 @@ export async function fetchAssignReviewDungeon(itemId: string, dungeonId: string
     { dungeonId },
     ReprocessResponseSchema,
   )
+}
+
+/** Public event filters (Phase 7). Season empty = current season on the server. */
+export type PublicEventFilters = {
+  seasonId?: string
+  playerId?: string
+  dungeonId?: string
+  /** Deaths only: one run. */
+  runId?: string
+}
+
+/** Page size for the public event views; the server allows at most 50. */
+export const PUBLIC_EVENT_PAGE_SIZE = 20
+
+function buildPublicEventQuery(filters: PublicEventFilters, before?: string): string {
+  const params = new URLSearchParams()
+  if (filters.seasonId) params.set('seasonId', filters.seasonId)
+  if (filters.playerId) params.set('playerId', filters.playerId)
+  if (filters.dungeonId) params.set('dungeonId', filters.dungeonId)
+  if (filters.runId) params.set('runId', filters.runId)
+  params.set('limit', String(PUBLIC_EVENT_PAGE_SIZE))
+  if (before) params.set('before', before)
+  return `?${params.toString()}`
+}
+
+export async function fetchPublicDeaths(filters: PublicEventFilters, before?: string) {
+  return fetchApi(`/api/deaths${buildPublicEventQuery(filters, before)}`, PublicDeathPageSchema)
+}
+
+export async function fetchPublicRuns(filters: PublicEventFilters, before?: string) {
+  return fetchApi(`/api/runs${buildPublicEventQuery(filters, before)}`, PublicRunPageSchema)
+}
+
+export async function fetchNemesisBoss(playerId: string, seasonId?: string) {
+  return fetchApi(
+    `/api/players/${encodeURIComponent(playerId)}/nemesis-boss${buildSeasonQuery(seasonId)}`,
+    NemesisBossResponseSchema,
+  ).then((response) => response.nemesisBoss)
 }

@@ -53,6 +53,7 @@ func run() error {
 	companionIngestHandler := handler.NewCompanionIngestHandler(ingestRepository)
 	correctionsHandler := handler.NewCorrectionsHandler(correctionsRepository)
 	reviewHandler := handler.NewReviewHandler(repository.NewReviewRepository(databasePool))
+	publicEventsHandler := handler.NewPublicEventsHandler(repository.NewPublicEventsRepository(databasePool))
 
 	router := chi.NewRouter()
 	router.Use(appmiddleware.RecoverJSON)
@@ -67,6 +68,9 @@ func run() error {
 	router.Get("/api/seasons/leaders", statsHandler.SeasonLeaders)
 	router.Get("/api/seasons/current/dungeons", statsHandler.CurrentSeasonDungeons)
 	router.Get("/api/seasons/{seasonId}/dungeons/{dungeonId}/leaderboard", statsHandler.DungeonLeaderboard)
+
+	// Public event views (Phase 7): GUID-free, never ignored events or held uploads.
+	handler.RegisterPublicEventRoutes(router, publicEventsHandler)
 
 	writeRouter := router.With(appmiddleware.APIKey(appConfig.APIKey))
 	writeRouter.Patch("/api/stats/batch", statsHandler.SetStatsBatch)

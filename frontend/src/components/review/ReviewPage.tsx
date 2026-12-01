@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   INVALID_EDITOR_LINK_MESSAGE,
@@ -7,6 +7,7 @@ import {
 } from '../../hooks/useWriteAccess'
 import { useReviewQueue } from '../../hooks/useReview'
 import { cn } from '../../utils/cn'
+import { readReviewFilters } from '../../utils/activity'
 import { countOpenItems } from '../../utils/review-format'
 import { BackButton } from '../ui/BackButton'
 import { DeathEventsPanel } from './DeathEventsPanel'
@@ -25,6 +26,8 @@ export function ReviewPage() {
   const linkRejected = useAccessLinkRejected()
   const [searchParams, setSearchParams] = useSearchParams()
   const tab: ReviewTab = searchParams.get('tab') === 'held' ? 'held' : 'deaths'
+  // Filters from editor links on the public event views, read once on open.
+  const [initialFilters] = useState(() => readReviewFilters(searchParams))
   const openQueue = useReviewQueue('open', { enabled: canWrite })
   const heldCount = openQueue.data ? countOpenItems(openQueue.data.openCounts) : null
 
@@ -123,7 +126,11 @@ export function ReviewPage() {
             id={tab === 'deaths' ? 'review-panel-deaths' : 'review-panel-held'}
             aria-labelledby={tab === 'deaths' ? 'review-tab-deaths' : 'review-tab-held'}
           >
-            {tab === 'deaths' ? <DeathEventsPanel /> : <ReviewQueuePanel />}
+            {tab === 'deaths' ? (
+              <DeathEventsPanel initialFilters={initialFilters} />
+            ) : (
+              <ReviewQueuePanel />
+            )}
           </div>
         </>
       )}

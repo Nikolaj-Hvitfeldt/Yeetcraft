@@ -342,3 +342,87 @@ export type ReviewQueue = z.infer<typeof ReviewQueueSchema>
 export type ReprocessResponse = z.infer<typeof ReprocessResponseSchema>
 export type CreateCorrectionRequest = z.infer<typeof CreateCorrectionRequestSchema>
 export type CorrectionResponse = z.infer<typeof CorrectionResponseSchema>
+
+// Public event views (Phase 7). GUID-free public reads; `ignored` events are
+// never returned, so the public category only allows death and yeet: a
+// response with any other category fails validation instead of rendering.
+
+export const PublicEventCategorySchema = z.enum(['death', 'yeet'])
+
+const PublicDungeonSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  shortName: z.string().nullable(),
+})
+
+const PublicCauseSchema = z.object({
+  sourceType: z.string(),
+  spellId: z.number().int().nullable(),
+  spellName: z.string().nullable(),
+  creatureId: z.number().int().nullable(),
+  creatureName: z.string().nullable(),
+  environmentalType: z.string().nullable(),
+})
+
+const PublicDeathSchema = z.object({
+  id: z.string(),
+  category: PublicEventCategorySchema,
+  diedAt: z.string(),
+  player: z.object({ id: z.string(), displayName: z.string() }),
+  character: z.object({ id: z.string(), name: z.string(), classKey: z.string().nullable() }),
+  dungeon: PublicDungeonSchema,
+  run: z.object({ id: z.string(), keystoneLevel: z.number().int() }),
+  encounter: z.object({ id: z.number().int(), name: z.string().nullable() }).nullable(),
+  cause: PublicCauseSchema.nullable(),
+})
+
+export const PublicDeathPageSchema = z.object({
+  deaths: z.array(PublicDeathSchema),
+  nextCursor: z.string().nullable(),
+})
+
+const PublicRunSchema = z.object({
+  id: z.string(),
+  startedAt: z.string(),
+  keystoneLevel: z.number().int(),
+  dungeon: PublicDungeonSchema,
+  deaths: z.number().int().min(0),
+  yeets: z.number().int().min(0),
+  players: z.array(
+    z.object({
+      id: z.string(),
+      displayName: z.string(),
+      deaths: z.number().int().min(0),
+      yeets: z.number().int().min(0),
+    }),
+  ),
+})
+
+export const PublicRunPageSchema = z.object({
+  runs: z.array(PublicRunSchema),
+  nextCursor: z.string().nullable(),
+})
+
+const NemesisBossSchema = z.object({
+  encounter: z.object({ id: z.number().int(), name: z.string() }),
+  dungeon: PublicDungeonSchema,
+  deaths: z.number().int().min(0),
+  yeets: z.number().int().min(0),
+  totalMistakes: z.number().int().min(1),
+  bossMistakes: z.number().int().min(1),
+  sharePercent: z.number().int().min(0).max(100),
+  lastDiedAt: z.string(),
+})
+
+export const NemesisBossResponseSchema = z.object({
+  nemesisBoss: NemesisBossSchema.nullable(),
+})
+
+export type PublicEventCategory = z.infer<typeof PublicEventCategorySchema>
+export type PublicCause = z.infer<typeof PublicCauseSchema>
+export type PublicDeath = z.infer<typeof PublicDeathSchema>
+export type PublicDeathPage = z.infer<typeof PublicDeathPageSchema>
+export type PublicRun = z.infer<typeof PublicRunSchema>
+export type PublicRunPage = z.infer<typeof PublicRunPageSchema>
+export type NemesisBoss = z.infer<typeof NemesisBossSchema>
+export type NemesisBossResponse = z.infer<typeof NemesisBossResponseSchema>

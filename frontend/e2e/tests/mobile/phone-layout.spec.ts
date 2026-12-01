@@ -32,6 +32,19 @@ test.describe('phone layout', () => {
     await expectNoHorizontalScroll(page)
   })
 
+  test('the public event views fit the phone width', async ({ page }) => {
+    for (const view of ['deaths', 'runs'] as const) {
+      await page.goto(`${SEASON_HOME_PATH}/${view}?player=${PLAYER_SEB.slug}`)
+      await expect(
+        page.getByRole('heading', {
+          name: view === 'deaths' ? 'Recent deaths' : 'Run history',
+          level: 1,
+        }),
+      ).toBeVisible()
+      await expectNoHorizontalScroll(page)
+    }
+  })
+
   test('the Review page and its tabs fit the phone width', async ({ page }) => {
     const { writeToken } = requireE2EEnvironment()
 

@@ -57,6 +57,12 @@ export function ensureTestDatabase(secrets: string[] = []): void {
     return
   }
 
+  // An old schema (for example from before migration 008) cannot be fixed by
+  // seeding; surface verify's "recreate it" hint instead of a SQL error.
+  if (verifyResult.output.includes('older than schema.sql')) {
+    throw new Error(`Test database schema is out of date.\n${verifyResult.output}`)
+  }
+
   if (prepareResult.output.includes('already initialized')) {
     runTestdb('seed', secrets)
     runTestdb('reset', secrets)
