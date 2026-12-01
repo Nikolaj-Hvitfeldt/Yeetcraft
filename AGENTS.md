@@ -39,9 +39,13 @@ backend/    Go 1.25 + chi + pgx API
 - Browser code calls the Go API; it never accesses Supabase/PostgreSQL
   directly.
 - Public reads use `GET /api/*`.
-- Writes use the existing API-key middleware and currently flow through
-  `PATCH /api/stats/batch`.
-- Missing/empty server `API_KEY` must fail closed with **503** on mutations.
+- Browser writes (`PATCH /api/stats/batch`, death-event corrections) and the
+  editor review routes (reads included) use the existing `API_KEY` middleware.
+- A missing, empty, or shorter than 32 characters server `API_KEY` must fail
+  closed with **503** on those routes.
+- Companion ingest (`POST /api/companion/v1/deaths/batch`) uses a separate
+  `COMPANION_API_KEY` with the same fail-closed rule; the keys are not
+  interchangeable.
 - Write auth accepts `X-API-Key` or `Authorization: Bearer`.
 - The `#token=` editor link (legacy `?token=` still read) is browser unlock UX
   only; API routes do not accept query-token authentication.
@@ -69,11 +73,13 @@ changing system boundaries.
 ## Database conventions
 
 - `backend/db/schema.sql` is the fresh-database schema source of truth.
-- Keep additive migrations under `backend/db/migrations/` aligned with
-  `schema.sql`.
+- Keep the numbered migrations under `backend/db/migrations/` aligned with
+  `schema.sql`; `TestSchemaSQLMatchesMigrationChain` fails when they drift.
+  Prefer additive migrations; a destructive one needs a documented deploy
+  order (see 007 in the migrations README).
 - Preserve foreign keys, non-negative checks, deterministic ordering, and
   current-season invariants.
-- Test tooling must only target databases whose name contains `_test` and must
+- Test tooling must only target databases whose name ends in `_test` and must
   require `YEETCRAFT_TEST_MODE=1`.
 - Never run migrations, resets, seeds, or ad hoc SQL against hosted development
   or production databases without explicit authorization.
@@ -98,12 +104,16 @@ changing system boundaries.
 ## Companion contract ownership
 
 - Yeetcraft owns the canonical contract at `contracts/companion/v1/`.
-- That directory is a **draft contract** (reviewed, not implemented as an API).
-  Inspect before describing routes or tables as shipping.
-- Phase 3 implementation paths (not code):
+- The v1 contract is reviewed and frozen. Do not edit `CONTRACT.md`, the
+  schemas, the examples, or `CHECKSUMS.sha256` except through an explicit
+  contract change.
+- The backend implements it: `POST /api/companion/v1/deaths/batch`, the
+  ingest and ledger tables, corrections, and the editor Review page are
+  shipped. Behavior: [`docs/API.md`](docs/API.md#companion-ingest); file map
+  and implementation decisions:
   [`contracts/companion/v1/IMPLEMENTATION_MAP.md`](contracts/companion/v1/IMPLEMENTATION_MAP.md).
-- Companion ingest implements the **reviewed** v1 contract in Phase 3; do not
-  describe the route or tables as shipping.
+- Hosted databases need migrations 005–007 in the order given in
+  [`backend/db/migrations/README.md`](backend/db/migrations/README.md).
 - Do not reuse `PATCH /api/stats/batch` as an event-ingest endpoint.
 - Do not implement companion-owned parsing, local SQLite, log watching, or
   desktop UI in this repository.

@@ -26,7 +26,7 @@ internal/slug       Display-name slug helpers (mirrored on FE)
 db/schema.sql       Source of truth for tables
 ```
 
-Handlers depend on a `StatsRepository` interface so unit tests can use fakes without Postgres.
+Each handler depends on a small repository interface (`StatsRepository`, `PlayersRepository`, `CorrectionsRepository`, `ReviewRepository`, `CompanionIngestRepository`) so unit tests can use fakes without Postgres.
 
 ## Data model (summary)
 
@@ -104,10 +104,10 @@ and recomputes `clientRunId`/`clientEventId`. The repository claims the
 events, quarantine rows, and refreshed aggregate cells in one transaction.
 Behavior and error codes: [API.md](./API.md#companion-ingest).
 
-Run **one companion installation per tracked character**. The IDs hash the
-instants each PC reads from its own combat log (local clock, millisecond
-precision), so two installations that track the same character produce
-different IDs for the same death and the server counts it twice.
+Run **one companion installation per tracked character**: two installations
+that track the same character produce different IDs for the same death, and
+the server counts it twice. Why:
+[API.md](./API.md#companion-ingest) (operating rule).
 
 ## Auth model
 
@@ -138,7 +138,7 @@ Player, dungeon, and season URL slugs are derived from display names in both:
 - `backend/internal/slug`
 - `frontend/src/utils/slug.ts`
 
-There is no dedicated slug column; lookups scan by normalized name (acceptable at friend-group scale).
+Players have a stored, generated, unique `players.slug` column (migration 006) computed with the same rule; `GET /api/players/by-slug/{playerSlug}/stats` looks players up by it, and an integration test checks it against `slug.ToSlug`. Season and dungeon slugs have no column: the frontend matches them against the loaded season and dungeon lists.
 
 ## Offline write path
 
@@ -172,8 +172,11 @@ Companion ingest, canonical death events, website corrections, and the
 adjustment ledger are implemented in the backend (Phase 3; see
 [`contracts/companion/v1/IMPLEMENTATION_MAP.md`](../contracts/companion/v1/IMPLEMENTATION_MAP.md)).
 The frontend sends `expectedRevision` (Phase 4), so companion writes can be
-enabled once migrations 005 and 006 are applied to the hosted database. **Nemesis Boss**
-statistics are not implemented; see [`CHARACTERS_AND_BOSS_NEMESIS.md`](./CHARACTERS_AND_BOSS_NEMESIS.md).
+enabled once migrations 005 and 006 are applied to the hosted database and the
+current backend is deployed
+([deploy order](../backend/db/migrations/README.md)).
+**Nemesis Boss** statistics are not implemented; see
+[`CHARACTERS_AND_BOSS_NEMESIS.md`](./CHARACTERS_AND_BOSS_NEMESIS.md).
 
 ## Website review (Phase 5)
 

@@ -95,10 +95,10 @@ Write statuses (`frontend/src/lib/write-outbox/types.ts`):
 #### Revision-protected edits (ADR 002, frontend side)
 
 [ADR 002](./adr/002-revision-protected-adjustment-ledger.md) makes stats edits
-compare-and-set. The frontend side is implemented. The backend side ships
-separately. Every field below is **optional**, so the client also works
-against a backend without revision support: no revision on reads means no
-`expectedRevision` on writes.
+compare-and-set. Both sides are implemented (backend in Phase 3, frontend in
+Phase 4). Every field below is still **optional** in the schemas, so the client
+also works against a backend without revision support: no revision on reads
+means no `expectedRevision` on writes.
 
 - **Editor reads.** Each `dungeons[]` row of the player stats responses may
   carry `revision` (a non-negative integer for the player × season × dungeon
