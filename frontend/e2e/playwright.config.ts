@@ -58,6 +58,12 @@ export default defineConfig({
       timeout: 120_000,
     },
   ],
+  // Database ownership: the write projects own the shared `_test` database.
+  // Their specs `reset` and mutate it (stat PATCHes, companion uploads,
+  // reclassifications), and the read specs `verify` the seeded baseline. So
+  // every write project runs only after every read project has finished, and
+  // write projects run one at a time with one worker each. Read projects may
+  // run in parallel with each other, never with a write project.
   projects: [
     {
       name: 'setup',
@@ -73,13 +79,35 @@ export default defineConfig({
       },
     },
     {
-      name: 'chromium-write',
+      // Phone viewport: public read smoke plus phone layout checks.
+      name: 'mobile-read',
       dependencies: ['setup'],
+      testMatch: [/tests\/read\/.*\.spec\.ts/, /tests\/mobile\/.*\.spec\.ts/],
+      use: {
+        ...devices['Pixel 7'],
+        serviceWorkers: 'block',
+      },
+    },
+    {
+      name: 'chromium-write',
+      dependencies: ['setup', 'chromium-read', 'mobile-read'],
       testMatch: /tests\/write\/.*\.spec\.ts/,
       workers: 1,
       fullyParallel: false,
       use: {
         ...devices['Desktop Chrome'],
+        serviceWorkers: 'block',
+      },
+    },
+    {
+      // Phone viewport: the Review page flows (they upload and reclassify).
+      name: 'mobile-write',
+      dependencies: ['chromium-write'],
+      testMatch: /tests\/write\/review\.spec\.ts/,
+      workers: 1,
+      fullyParallel: false,
+      use: {
+        ...devices['Pixel 7'],
         serviceWorkers: 'block',
       },
     },

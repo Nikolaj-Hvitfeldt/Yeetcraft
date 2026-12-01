@@ -237,7 +237,8 @@ describe('ReviewPage', () => {
 
     expect(await screen.findByLabelText('1 held')).toBeInTheDocument()
     const card = await screen.findByRole('article', { name: /Unknown character/ })
-    expect(within(card).getByText('Player-9999-0000FFFF')).toBeInTheDocument()
+    expect(within(card).getByText('Player-9999-…FFFF')).toBeInTheDocument()
+    expect(card).not.toHaveTextContent('Player-9999-0000FFFF')
 
     const link = within(card).getByRole('button', { name: 'Link character' })
     expect(link).toBeDisabled()
@@ -300,5 +301,71 @@ describe('ReviewPage', () => {
     api.fetchDeathEvents.mockResolvedValue(page([]))
     renderReview('/review?tab=held')
     expect(await screen.findByText(/Nothing is held/)).toBeInTheDocument()
+  })
+
+  it('masks the character GUID until the editor reveals it', async () => {
+    api.fetchDeathEvents.mockResolvedValue(page([]))
+    api.fetchReviewQueue.mockResolvedValue(
+      queue({
+        items: [heldItem],
+        openCounts: { unknown_character: 1, unmapped_challenge_map: 0, season_needs_review: 0 },
+      }),
+    )
+    renderReview('/review?tab=held')
+
+    const card = await screen.findByRole('article', { name: /Unknown character/ })
+    expect(within(card).getByText('Player-9999-…FFFF')).toBeInTheDocument()
+    expect(card.innerHTML).not.toContain('0000FFFF')
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Show full ID' }))
+    expect(within(card).getByText('Player-9999-0000FFFF')).toBeInTheDocument()
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Hide full ID' }))
+    expect(within(card).getByText('Player-9999-…FFFF')).toBeInTheDocument()
+  })
+
+  it('follows the ARIA tabs pattern for the section tabs', async () => {
+    api.fetchDeathEvents.mockResolvedValue(page([]))
+    renderReview()
+
+    const deathsTab = screen.getByRole('tab', { name: 'Recent deaths' })
+    const heldTab = screen.getByRole('tab', { name: /Held uploads/ })
+
+    // Roving tabindex, and only the selected tab references the rendered panel.
+    expect(deathsTab).toHaveAttribute('tabindex', '0')
+    expect(heldTab).toHaveAttribute('tabindex', '-1')
+    expect(deathsTab).toHaveAttribute('aria-controls', 'review-panel-deaths')
+    expect(heldTab).not.toHaveAttribute('aria-controls')
+    expect(document.getElementById('review-panel-deaths')).toHaveAttribute('role', 'tabpanel')
+
+    deathsTab.focus()
+    fireEvent.keyDown(deathsTab, { key: 'ArrowRight' })
+    await waitFor(() => expect(heldTab).toHaveAttribute('aria-selected', 'true'))
+    expect(heldTab).toHaveFocus()
+    expect(heldTab).toHaveAttribute('tabindex', '0')
+    expect(deathsTab).toHaveAttribute('tabindex', '-1')
+    expect(heldTab).toHaveAttribute('aria-controls', 'review-panel-held')
+    expect(deathsTab).not.toHaveAttribute('aria-controls')
+    expect(document.getElementById('review-panel-held')).toHaveAttribute('role', 'tabpanel')
+
+    // Wraps around, and Home/End jump to the ends.
+    fireEvent.keyDown(heldTab, { key: 'ArrowRight' })
+    await waitFor(() => expect(deathsTab).toHaveAttribute('aria-selected', 'true'))
+    expect(deathsTab).toHaveFocus()
+
+    fireEvent.keyDown(deathsTab, { key: 'End' })
+    await waitFor(() => expect(heldTab).toHaveAttribute('aria-selected', 'true'))
+    expect(heldTab).toHaveFocus()
+
+    fireEvent.keyDown(heldTab, { key: 'ArrowLeft' })
+    await waitFor(() => expect(deathsTab).toHaveAttribute('aria-selected', 'true'))
+
+    fireEvent.keyDown(deathsTab, { key: 'Home' })
+    expect(deathsTab).toHaveAttribute('aria-selected', 'true')
+    expect(deathsTab).toHaveFocus()
+
+    // Other keys are left alone.
+    fireEvent.keyDown(deathsTab, { key: 'ArrowDown' })
+    expect(deathsTab).toHaveAttribute('aria-selected', 'true')
   })
 })

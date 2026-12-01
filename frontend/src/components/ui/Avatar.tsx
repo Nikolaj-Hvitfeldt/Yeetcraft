@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
 function getInitial(name: string): string {
   return name.trim().charAt(0).toUpperCase() || '?'
@@ -36,11 +36,9 @@ export function Avatar({
   loading,
   decorative = false,
 }: AvatarProps) {
+  // `showImage` compares against the current `imageUrl`, so a new URL is tried
+  // without resetting this state in an effect.
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
-
-  useEffect(() => {
-    setFailedSrc(null)
-  }, [imageUrl])
 
   const sizeClassName = SIZE_CLASS_BY_VARIANT[size]
   const pixelSize = SIZE_PX[size]

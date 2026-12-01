@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { ReviewItem, ReviewQueue } from '../../api/types'
+import { CharacterGuid } from './CharacterGuid'
 import {
   describeCause,
   describeEncounter,
@@ -54,8 +55,8 @@ export function ReviewItemCard({
 
       <dl className="grid grid-cols-1 gap-x-xl gap-y-xs text-xs sm:grid-cols-[max-content_1fr]">
         <dt className="text-text-tertiary">In-game character</dt>
-        <dd className="break-all font-mono text-text-primary">
-          {item.characterGuid}
+        <dd className="text-text-primary">
+          <CharacterGuid guid={item.characterGuid} />
           {item.character ? (
             <span className="ml-sm font-sans text-text-secondary">
               ({item.character.playerDisplayName} · {item.character.name})

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { Profiler } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Avatar } from './Avatar'
 
 afterEach(() => {
@@ -54,6 +55,46 @@ describe('Avatar', () => {
     const recovered = screen.getByRole('img', { name: 'Seb avatar' })
     expect(recovered).toHaveAttribute('src', 'https://cdn.example.com/seb.webp')
     expect(screen.queryByText('S')).not.toBeInTheDocument()
+  })
+
+  it('commits once when the src changes after a failure (no reset effect re-render)', () => {
+    const onRender = vi.fn()
+    const { rerender } = render(
+      <Profiler id="avatar" onRender={onRender}>
+        <Avatar name="Seb" imageUrl="https://cdn.example.com/broken.webp" />
+      </Profiler>,
+    )
+    fireEvent.error(screen.getByRole('img', { name: 'Seb avatar' }))
+    onRender.mockClear()
+
+    rerender(
+      <Profiler id="avatar" onRender={onRender}>
+        <Avatar name="Seb" imageUrl="https://cdn.example.com/seb.webp" />
+      </Profiler>,
+    )
+
+    expect(screen.getByRole('img', { name: 'Seb avatar' })).toHaveAttribute(
+      'src',
+      'https://cdn.example.com/seb.webp',
+    )
+    expect(onRender).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not refetch the last failed URL when switching back to it', () => {
+    // Only the most recent failure is remembered. Returning to it shows the
+    // placeholder straight away; any other URL is tried.
+    const { rerender } = render(<Avatar name="Seb" imageUrl="https://cdn.example.com/a.webp" />)
+    fireEvent.error(screen.getByRole('img', { name: 'Seb avatar' }))
+
+    rerender(<Avatar name="Seb" imageUrl="https://cdn.example.com/b.webp" />)
+    expect(screen.getByRole('img', { name: 'Seb avatar' })).toHaveAttribute(
+      'src',
+      'https://cdn.example.com/b.webp',
+    )
+
+    rerender(<Avatar name="Seb" imageUrl="https://cdn.example.com/a.webp" />)
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    expect(screen.getByText('S')).toBeInTheDocument()
   })
 
   it('uses empty alt text for decorative avatars', () => {
