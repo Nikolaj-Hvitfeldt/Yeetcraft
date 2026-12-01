@@ -3,7 +3,6 @@ import {
   __resetTokenStoreForTests,
   acceptPendingLinkToken,
   captureTokenFromUrl,
-  clearAccessToken,
   clearAccessTokenIfMatches,
   dismissPendingLinkToken,
   getAccessToken,
@@ -168,6 +167,48 @@ describe('captureTokenFromUrl', () => {
     expect(getAccessToken()).toBeNull()
   })
 
+  it('adopts the key in memory when saving fails but reading works', () => {
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota 0', 'QuotaExceededError')
+    })
+    mockLocation('http://example.com/#token=shared-key')
+
+    captureTokenFromUrl()
+
+    expect(localStorage.getItem('yeetcraft_token')).toBeNull()
+    expect(getAccessToken()).toBe('shared-key')
+    expect(hasWriteAccess()).toBe(true)
+  })
+
+  it('replaces the saved key in memory on accept when saving fails', () => {
+    localStorage.setItem('yeetcraft_token', 'current-key')
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    mockLocation('http://example.com/#token=other-key')
+    captureTokenFromUrl()
+
+    acceptPendingLinkToken()
+
+    expect(getAccessToken()).toBe('other-key')
+    // The replaced key must not come back on reload.
+    expect(localStorage.getItem('yeetcraft_token')).toBeNull()
+  })
+
+  it('follows another tab that saved a key after this tab fell back to memory', () => {
+    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    mockLocation('http://example.com/#token=memory-key')
+    captureTokenFromUrl()
+    setItem.mockRestore()
+
+    localStorage.setItem('yeetcraft_token', 'other-tab-key')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'yeetcraft_token' }))
+
+    expect(getAccessToken()).toBe('other-tab-key')
+  })
+
   it('strips the URL even when reading it throws', () => {
     Object.defineProperty(window, 'location', {
       configurable: true,
@@ -212,16 +253,10 @@ describe('stored key', () => {
     expect(hasWriteAccess()).toBe(true)
   })
 
-  it('clears stored token and notifies subscribers', () => {
-    localStorage.setItem('yeetcraft_token', 'shared-key')
-    const listener = vi.fn()
-    const unsubscribe = subscribeWriteAccess(listener)
+  it('exposes no unconditional clear: a 401 must go through clearAccessTokenIfMatches', async () => {
+    const tokenModule = await import('./token')
 
-    clearAccessToken()
-
-    expect(getAccessToken()).toBeNull()
-    expect(listener).toHaveBeenCalledWith(false)
-    unsubscribe()
+    expect('clearAccessToken' in tokenModule).toBe(false)
   })
 
   it('clears the key on a 401 only when it is the key that was sent', () => {
