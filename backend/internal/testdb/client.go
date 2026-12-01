@@ -88,11 +88,13 @@ func (client *Client) Prepare(ctx context.Context) error {
 		}
 	}
 
-	if err := client.executeSQLFile(ctx, SchemaSQLPath(client.backendRoot)); err != nil {
-		return fmt.Errorf("apply schema: %w", err)
+	// Schema and seed commit together: a failure leaves an empty database that
+	// prepare can retry, never a half-initialized one it refuses.
+	if err := client.executeSQLFiles(ctx, SchemaSQLPath(client.backendRoot), SeedSQLPath(client.backendRoot)); err != nil {
+		return fmt.Errorf("apply schema and seed: %w", err)
 	}
 
-	return client.Seed(ctx)
+	return nil
 }
 
 // Seed loads deterministic fixtures.
@@ -489,16 +491,33 @@ func (client *Client) hasApplicationSchema(ctx context.Context) (bool, error) {
 }
 
 func (client *Client) executeSQLFile(ctx context.Context, filePath string) error {
-	sqlBytes, err := os.ReadFile(filePath)
+	return client.executeSQLFiles(ctx, filePath)
+}
+
+// executeSQLFiles runs every statement of the files, in order, in one transaction:
+// a failure part-way rolls everything back instead of leaving a partial state.
+func (client *Client) executeSQLFiles(ctx context.Context, filePaths ...string) error {
+	transaction, err := client.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("read sql file %s: %w", filePath, err)
+		return fmt.Errorf("begin sql transaction: %w", err)
+	}
+	defer transaction.Rollback(ctx)
+
+	for _, filePath := range filePaths {
+		sqlBytes, err := os.ReadFile(filePath)
+		if err != nil {
+			return fmt.Errorf("read sql file %s: %w", filePath, err)
+		}
+
+		for _, statement := range splitSQLStatements(string(sqlBytes)) {
+			if _, err := transaction.Exec(ctx, statement); err != nil {
+				return fmt.Errorf("execute sql from %s: %w", filePath, err)
+			}
+		}
 	}
 
-	statements := splitSQLStatements(string(sqlBytes))
-	for _, statement := range statements {
-		if _, err := client.pool.Exec(ctx, statement); err != nil {
-			return fmt.Errorf("execute sql from %s: %w", filePath, err)
-		}
+	if err := transaction.Commit(ctx); err != nil {
+		return fmt.Errorf("commit sql from %v: %w", filePaths, err)
 	}
 
 	return nil

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -62,6 +61,10 @@ func (reviewRepository ReviewRepository) ReprocessReviewItems(ctx context.Contex
 	}
 	defer transaction.Rollback(ctx)
 
+	if err := lockReviewResolution(ctx, transaction, false); err != nil {
+		return nil, err
+	}
+
 	var items []heldItem
 	if len(itemIDs) == 0 {
 		items, err = loadHeldItems(ctx, transaction, `items.status = 'open'`)
@@ -94,6 +97,12 @@ func (reviewRepository ReviewRepository) AssignReviewCharacter(ctx context.Conte
 		return nil, fmt.Errorf("begin assign character transaction: %w", err)
 	}
 	defer transaction.Rollback(ctx)
+
+	// Exclusive: no ingest may read the characters map until this GUID is assigned
+	// and its held items are re-evaluated (see lockReviewResolution).
+	if err := lockReviewResolution(ctx, transaction, true); err != nil {
+		return nil, err
+	}
 
 	var guid string
 	if err := transaction.QueryRow(ctx, `
@@ -162,6 +171,12 @@ func (reviewRepository ReviewRepository) AssignReviewDungeon(ctx context.Context
 		return nil, fmt.Errorf("begin assign dungeon transaction: %w", err)
 	}
 	defer transaction.Rollback(ctx)
+
+	// Exclusive: no ingest may read the dungeons map until this map id is assigned
+	// and its held items are re-evaluated (see lockReviewResolution).
+	if err := lockReviewResolution(ctx, transaction, true); err != nil {
+		return nil, err
+	}
 
 	var mapID int
 	if err := transaction.QueryRow(ctx, `
@@ -278,16 +293,21 @@ func reprocessHeldItems(ctx context.Context, transaction pgx.Tx, items []heldIte
 
 	// Take every advisory lock up front in sorted order (the ingest order), so a
 	// concurrent upload of the same events cannot deadlock with the groups below.
-	lockKeys := make([]int64, 0, len(items))
+	allEvents := make([]companion.Event, 0, len(items))
 	for _, item := range items {
-		lockKeys = append(lockKeys, advisoryLockKey(item.event.ClientEventID))
+		allEvents = append(allEvents, item.event)
 	}
-	sort.Slice(lockKeys, func(left, right int) bool { return lockKeys[left] < lockKeys[right] })
-	if _, err := transaction.Exec(ctx, `
-		select count(pg_advisory_xact_lock(lock_key))
-		from unnest($1::bigint[]) as lock_key
-	`, lockKeys); err != nil {
-		return nil, fmt.Errorf("lock held events: %w", err)
+	if err := lockClientEvents(ctx, transaction, allEvents); err != nil {
+		return nil, err
+	}
+
+	// Load stored events, review items, characters, dungeons, and the season
+	// catalog once for every item. Each clientEventId has exactly one review item,
+	// so it belongs to exactly one group, and a group's writes never change the
+	// lookups another group plans with.
+	shared, err := loadIngestState(ctx, transaction, companion.Batch{Events: allEvents})
+	if err != nil {
+		return nil, err
 	}
 
 	groupOrder := make([]string, 0)
@@ -306,10 +326,8 @@ func reprocessHeldItems(ctx context.Context, transaction pgx.Tx, items []heldIte
 		for _, item := range group {
 			events = append(events, item.event)
 		}
-		state, err := prepareIngestState(ctx, transaction, companion.Batch{BatchID: batchID, Events: events})
-		if err != nil {
-			return nil, err
-		}
+		state := *shared
+		state.batch = companion.Batch{BatchID: batchID, Events: events}
 		plan, err := state.plan()
 		if err != nil {
 			return nil, err

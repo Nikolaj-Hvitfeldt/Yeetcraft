@@ -6,9 +6,20 @@
 -- legacy_import baseline (deaths and yeets), so displayed totals are unchanged.
 -- No runs, bosses, or death timestamps are fabricated for historic data.
 --
--- NOT purely additive: after the import and a parity check, this migration drops
--- player_dungeon_stats.deaths/yeets and increment_player_dungeon_stats. Take a
--- backup first and apply the whole file as one transaction.
+-- Additive: the old player_dungeon_stats.deaths/yeets columns and
+-- increment_player_dungeon_stats stay, so the backend that still reads them keeps
+-- working after this file is applied. A temporary bridge trigger (end of file)
+-- copies its writes into the ledger. Migration 007 drops the old columns, the
+-- function, and the bridge once the new backend is live. Deploy order:
+-- backend/db/migrations/README.md.
+--
+-- The file is its own transaction (begin/commit) and fails fast on lock waits.
+-- Take a backup first, then apply with:
+--   psql -1 -v ON_ERROR_STOP=1 -f 005_companion_ingest_and_adjustment_ledger.sql
+
+begin;
+
+set local lock_timeout = '5s';
 
 alter table player_dungeon_stats
   add column revision int not null default 0;
@@ -317,8 +328,8 @@ and not exists (
 )
 on conflict (player_id, season_id, dungeon_id, category, reason) do nothing;
 
--- Parity guard: refuse to drop the old totals unless every cell's derived total
--- equals its old absolute value. If this raises, the columns are left in place.
+-- Parity guard: refuse to commit unless every cell's derived total equals its old
+-- absolute value. If this raises, the whole migration rolls back.
 do $$
 declare
   mismatched integer;
@@ -333,17 +344,95 @@ begin
     or coalesce(totals.yeets, 0) <> pds.yeets;
 
   if mismatched > 0 then
-    raise exception 'legacy baseline parity failed for % cell(s); not dropping totals', mismatched;
+    raise exception 'legacy baseline parity failed for % cell(s); not applying migration 005', mismatched;
   end if;
 end
 $$;
 
--- player_dungeon_stats now stores only the cell revision. Totals live in the ledger
--- and death_events; reads use player_dungeon_totals.
-alter table player_dungeon_stats
-  drop column deaths,
-  drop column yeets;
+-- Legacy write bridge (temporary; migration 007 drops it). The backend released
+-- before 005 still writes absolute values into player_dungeon_stats.deaths/yeets.
+-- This trigger turns such a write into the replaceable manual adjustment that the
+-- new backend's PATCH would write (target - events - legacy_import), and bumps the
+-- cell revision, so the ledger stays the source of truth while both backends can
+-- run. The new backend never writes deaths/yeets: its inserts leave them at the
+-- default 0 (skipped below) and its updates do not name them, so the trigger never
+-- fires for its writes. The target is compared with the current derived total,
+-- never with the old columns (stale once the new backend has written): a write
+-- that changes the total always bumps the revision, one that does not changes
+-- nothing.
+create or replace function bridge_legacy_stat_write()
+returns trigger
+language plpgsql
+set search_path from current
+as $$
+declare
+  event_deaths int;
+  event_yeets int;
+  legacy_deaths int;
+  legacy_yeets int;
+  manual_deaths int;
+  manual_yeets int;
+begin
+  if tg_op = 'INSERT' then
+    if new.deaths = 0 and new.yeets = 0 then
+      return new;
+    end if;
+    -- INSERT ... ON CONFLICT DO UPDATE on an existing cell: the UPDATE trigger
+    -- handles it (a revision set on this proposed row would be discarded).
+    if exists (
+      select 1 from player_dungeon_stats
+      where player_id = new.player_id
+        and season_id = new.season_id
+        and dungeon_id = new.dungeon_id
+    ) then
+      return new;
+    end if;
+  end if;
 
--- increment_player_dungeon_stats (migration 002) wrote the dropped columns and
--- bypassed the ledger. The API never called it.
-drop function if exists increment_player_dungeon_stats(uuid, uuid, uuid, int, int);
+  select
+    count(*) filter (where category = 'death')::int,
+    count(*) filter (where category = 'yeet')::int
+  into event_deaths, event_yeets
+  from death_events
+  where player_id = new.player_id
+    and season_id = new.season_id
+    and dungeon_id = new.dungeon_id;
+
+  select
+    coalesce(sum(amount) filter (where category = 'death' and reason = 'legacy_import'), 0)::int,
+    coalesce(sum(amount) filter (where category = 'yeet' and reason = 'legacy_import'), 0)::int,
+    coalesce(sum(amount) filter (where category = 'death' and reason = 'manual'), 0)::int,
+    coalesce(sum(amount) filter (where category = 'yeet' and reason = 'manual'), 0)::int
+  into legacy_deaths, legacy_yeets, manual_deaths, manual_yeets
+  from stat_adjustments
+  where player_id = new.player_id
+    and season_id = new.season_id
+    and dungeon_id = new.dungeon_id;
+
+  if new.deaths = event_deaths + legacy_deaths + manual_deaths
+    and new.yeets = event_yeets + legacy_yeets + manual_yeets then
+    return new;
+  end if;
+
+  insert into stat_adjustments (player_id, season_id, dungeon_id, category, reason, amount)
+  values
+    (new.player_id, new.season_id, new.dungeon_id, 'death', 'manual', new.deaths - event_deaths - legacy_deaths),
+    (new.player_id, new.season_id, new.dungeon_id, 'yeet', 'manual', new.yeets - event_yeets - legacy_yeets)
+  on conflict (player_id, season_id, dungeon_id, category, reason)
+  do update set amount = excluded.amount, updated_at = now();
+
+  if tg_op = 'UPDATE' then
+    new.revision := old.revision + 1;
+  else
+    new.revision := new.revision + 1;
+  end if;
+
+  return new;
+end;
+$$;
+
+create trigger bridge_legacy_stat_writes
+before insert or update of deaths, yeets on player_dungeon_stats
+for each row execute function bridge_legacy_stat_write();
+
+commit;

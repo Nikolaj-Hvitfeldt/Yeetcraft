@@ -38,13 +38,13 @@ type SeededCharacter struct {
 
 // SeededCharacters is the authoritative character fixture for verify.
 var SeededCharacters = []SeededCharacter{
-	{ID: "eeee0004-0000-4000-8000-000000000001", PlayerID: PlayerSebID, Name: "MostDope", ClassKey: "warlock", DisplayOrder: 0, GUID: "Player-9999-00000001"},
-	{ID: "eeee0004-0000-4000-8000-000000000002", PlayerID: PlayerSebID, Name: "Nudelkriger", ClassKey: "priest", DisplayOrder: 1, GUID: "Player-9999-00000002"},
-	{ID: "eeee0004-0000-4000-8000-000000000003", PlayerID: PlayerMartinID, Name: "Zorker", ClassKey: "priest", DisplayOrder: 0, GUID: "Player-9999-00000003"},
-	{ID: "eeee0004-0000-4000-8000-000000000004", PlayerID: PlayerMartinID, Name: "Rauw", ClassKey: "shaman", DisplayOrder: 1, GUID: "Player-9999-00000004"},
-	{ID: "eeee0004-0000-4000-8000-000000000005", PlayerID: PlayerNiklasID, Name: "Ungeork", ClassKey: "hunter", DisplayOrder: 0, GUID: "Player-9999-00000005"},
-	{ID: "eeee0004-0000-4000-8000-000000000006", PlayerID: PlayerNikoID, Name: "Freecry", ClassKey: "demonhunter", DisplayOrder: 0, GUID: "Player-9999-00000006"},
-	{ID: "eeee0004-0000-4000-8000-000000000007", PlayerID: PlayerNikoID, Name: "LouiLoui", ClassKey: "evoker", DisplayOrder: 1, GUID: "Player-9999-00000007"},
+	{ID: "eeee0004-0000-4000-8000-000000000001", PlayerID: PlayerSebID, Name: "Testchar A1", ClassKey: "warlock", DisplayOrder: 0, GUID: "Player-9999-00000001"},
+	{ID: "eeee0004-0000-4000-8000-000000000002", PlayerID: PlayerSebID, Name: "Testchar A2", ClassKey: "priest", DisplayOrder: 1, GUID: "Player-9999-00000002"},
+	{ID: "eeee0004-0000-4000-8000-000000000003", PlayerID: PlayerMartinID, Name: "Testchar B1", ClassKey: "priest", DisplayOrder: 0, GUID: "Player-9999-00000003"},
+	{ID: "eeee0004-0000-4000-8000-000000000004", PlayerID: PlayerMartinID, Name: "Testchar B2", ClassKey: "shaman", DisplayOrder: 1, GUID: "Player-9999-00000004"},
+	{ID: "eeee0004-0000-4000-8000-000000000005", PlayerID: PlayerNiklasID, Name: "Testchar C1", ClassKey: "hunter", DisplayOrder: 0, GUID: "Player-9999-00000005"},
+	{ID: "eeee0004-0000-4000-8000-000000000006", PlayerID: PlayerNikoID, Name: "Testchar D1", ClassKey: "demonhunter", DisplayOrder: 0, GUID: "Player-9999-00000006"},
+	{ID: "eeee0004-0000-4000-8000-000000000007", PlayerID: PlayerNikoID, Name: "Testchar D2", ClassKey: "evoker", DisplayOrder: 1, GUID: "Player-9999-00000007"},
 }
 
 // StatBaseline is one seeded cell at the known baseline (legacy_import ledger rows).
