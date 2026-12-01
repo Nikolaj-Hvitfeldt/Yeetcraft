@@ -109,7 +109,7 @@ Behavior and error codes: [API.md](./API.md#companion-ingest).
 - **Reads:** public, except the Phase 5 review routes
 - **Browser writes and editor reads:** shared secret (`API_KEY`) on `PATCH /api/stats/batch`, `POST /api/death-events/{eventId}/corrections`, and every `/api/death-events` / `/api/review-items` route (reads included: GUIDs and correction audit are editor data)
 - **Companion ingest:** separate `COMPANION_API_KEY` on `POST /api/companion/v1/deaths/batch` only, behind a route rate limit. The keys are not interchangeable
-- **Fail-closed:** missing `API_KEY` → 503 on browser writes; missing `COMPANION_API_KEY` → 503 `companion_api_unconfigured` on ingest only
+- **Fail-closed:** missing `API_KEY` or one shorter than 32 characters → 503 on browser writes and review routes; missing `COMPANION_API_KEY` → 503 `companion_api_unconfigured` on ingest only
 - **Frontend unlock:** `?token=` → `localStorage` → `X-API-Key` header
 
 Details: [API.md](./API.md).
