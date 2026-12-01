@@ -26,3 +26,14 @@ Thumbs.db
 # Logs
 *.log
 logs/
+
+# Build output (Go binaries, compiled server)
+*.exe
+backend/server
+backend/bin/
+
+# Playwright / test output
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/coverage/
