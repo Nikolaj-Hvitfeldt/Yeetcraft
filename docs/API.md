@@ -187,7 +187,7 @@ only records server behavior and decisions.
 
 - **Auth:** `COMPANION_API_KEY` via `X-API-Key` or `Authorization: Bearer`. It is
   separate from `API_KEY` (neither key works on the other's routes). Empty or
-  missing `COMPANION_API_KEY` → **503** `companion_api_unconfigured` on this route
+  missing `COMPANION_API_KEY`, or one shorter than 32 characters, → **503** `companion_api_unconfigured` on this route
   only; browser writes are unaffected.
 - **Rate limit:** in-memory token bucket per client address, applied after auth so unauthenticated traffic (401) never drains it. Behind a proxy all callers share one address, so the bucket is effectively shared by all companions.
   Defaults 30 requests/minute with burst 10

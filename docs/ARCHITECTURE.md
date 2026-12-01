@@ -66,13 +66,19 @@ ignored events count toward neither
 - `player_dungeon_stats` stores only the cell `revision`. Every write path
   (PATCH, ingest, correction) bumps it in the same transaction and refuses the
   change (`negative_aggregate`) if the derived totals would go below zero.
+- A deferred constraint trigger (`enforce_non_negative_cell_totals`) on
+  `stat_adjustments` and `death_events` is the database backstop: any
+  transaction, including manual SQL, that leaves a cell with negative derived
+  totals fails at commit with 23514.
   Totals exist in exactly one place, so nothing can drift.
 - Migration 005 imports every existing `player_dungeon_stats` row as an
   immutable `legacy_import` baseline, checks that every cell's derived total
   equals its old absolute value (and aborts otherwise), then **drops**
   `player_dungeon_stats.deaths/yeets`. No runs or timestamps are fabricated.
-  Take a backup and apply it as one transaction. An integration test runs the
-  pre-Phase-3 read SQL over the old absolutes and compares it with the new reads.
+  Take a backup and apply it as one transaction. Integration tests apply the
+  frozen pre-005 schema plus the real 005 file in a scratch schema (happy path
+  and a failing parity guard), and run the pre-Phase-3 read SQL over the old
+  absolutes to compare with the new reads.
 
 ## Companion ingest
 
