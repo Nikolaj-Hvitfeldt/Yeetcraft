@@ -5,7 +5,8 @@ Local setup for the Yeetcraft monorepo. For a shorter path, see the root [README
 ## Prerequisites
 
 - **Go 1.25** (see `backend/go.mod`)
-- **Node.js** and npm
+- **Node.js 24** and npm (CI uses 24; Vite 8 and Vitest 5 support
+  `^22.12`, `^24` or `>=26`)
 - **PostgreSQL** — hosted **Supabase** for the running app (`DATABASE_URL`); **Docker Desktop** for testdb only. Schema: [`backend/db/schema.sql`](../backend/db/schema.sql)
 
 ## Backend
@@ -108,6 +109,9 @@ go build ./cmd/server
 .\scripts\testdb.ps1 up
 .\scripts\testdb.ps1 prepare
 ```
+
+Frontend lint config is `frontend/eslint.config.js` (ESLint flat config with
+typescript-eslint; there is no `.eslintrc`). It lints `*.ts` and `*.tsx`.
 
 ### README screenshots
 
