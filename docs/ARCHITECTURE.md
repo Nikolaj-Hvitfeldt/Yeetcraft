@@ -26,7 +26,7 @@ internal/slug       Display-name slug helpers (mirrored on FE)
 db/schema.sql       Source of truth for tables
 ```
 
-Each handler depends on a small repository interface (`StatsRepository`, `PlayersRepository`, `CorrectionsRepository`, `ReviewRepository`, `CompanionIngestRepository`) so unit tests can use fakes without Postgres.
+Each handler depends on a small repository interface (`StatsRepository`, `PlayersRepository`, `CorrectionsRepository`, `ReviewRepository`, `CompanionIngestRepository`, `PublicEventsRepository`) so unit tests can use fakes without Postgres.
 
 ## Data model (summary)
 
@@ -46,6 +46,8 @@ Each handler depends on a small repository interface (`StatsRepository`, `Player
 | `death_event_causes` | Up to three ranked causes per event (no names, realms, or player GUIDs) |
 | `companion_review_items` | Quarantine for `needs_review` events; never aggregated |
 | `death_event_corrections` | Append-only correction audit, also the correction idempotency store |
+| `encounters` | Boss catalog per dungeon (journal encounter id, name, order); owner-maintained, migration 008 |
+| `spell_names`, `creature_names` | Display names for rank-1 cause ids; owner-maintained, migration 008 |
 
 Stats rows FK into `season_dungeons`, so you cannot record stats for a dungeon outside that season. Canonical `death_events` and their correction audit deliberately do **not** cascade: deleting a player, season, or season dungeon link that has ingested history fails instead of erasing it. Full DDL: [`backend/db/schema.sql`](../backend/db/schema.sql).
 
@@ -111,7 +113,7 @@ the server counts it twice. Why:
 
 ## Auth model
 
-- **Reads:** public, except the Phase 5 review routes
+- **Reads:** public, except the Phase 5 review routes. The Phase 7 public event reads (`/api/deaths`, `/api/runs`, `/api/players/{playerId}/nemesis-boss`) are public and GUID-free
 - **Browser writes and editor reads:** shared secret (`API_KEY`) on `PATCH /api/stats/batch`, `POST /api/death-events/{eventId}/corrections`, and every `/api/death-events` / `/api/review-items` route (reads included: GUIDs and correction audit are editor data)
 - **Companion ingest:** separate `COMPANION_API_KEY` on `POST /api/companion/v1/deaths/batch` only, behind a route rate limit. The keys are not interchangeable
 - **Fail-closed:** missing `API_KEY` or one shorter than 32 characters → 503 on browser writes and review routes; missing `COMPANION_API_KEY` → 503 `companion_api_unconfigured` on ingest only
@@ -175,7 +177,7 @@ The frontend sends `expectedRevision` (Phase 4), so companion writes can be
 enabled once migrations 005 and 006 are applied to the hosted database and the
 current backend is deployed
 ([deploy order](../backend/db/migrations/README.md)).
-**Nemesis Boss** statistics are not implemented; see
+**Nemesis Boss** is implemented (Phase 7); see
 [`CHARACTERS_AND_BOSS_NEMESIS.md`](./CHARACTERS_AND_BOSS_NEMESIS.md).
 
 ## Website review (Phase 5)
@@ -199,3 +201,41 @@ flowchart LR
   `correct-death-event` outbox write ([OFFLINE.md](./OFFLINE.md)). Mapping
   fixes are online-only mutations. Review queries are never persisted.
 - Routes and decisions: [API.md](./API.md#website-review-phase-5).
+
+## Public event views (Phase 7)
+
+```mermaid
+flowchart LR
+  companion[Companion upload] --> events[(death_events)]
+  editor[Editor correction] -->|category| events
+  events -->|accepted, not ignored| reads[PublicEventsRepository]
+  catalogs[(encounters, spell_names, creature_names)] --> reads
+  reads --> deaths[GET /api/deaths]
+  reads --> runs[GET /api/runs]
+  reads --> nemesis[GET /api/players/id/nemesis-boss]
+  deaths --> page[/season/deaths and /season/runs pages]
+  runs --> page
+  nemesis --> card[NemesisBossCard on the profile]
+```
+
+- Public, unauthenticated, read-only. `internal/repository/public_events.go`
+  selects an explicit column list that never includes `character_guid`,
+  `client_event_id`, `client_run_id`, realms, revisions, or correction audit,
+  and filters `category <> 'ignored'`. Held uploads are in another table and
+  never read. Route behavior: [API.md](./API.md#public-event-views-phase-7).
+- The leaderboards are untouched: totals still come only from
+  `player_dungeon_totals`; the new reads never write and add no index or lock
+  on existing tables (migration 008 only adds catalog tables).
+- Keyset paging (`limit` ≤ 50, default 20) keeps payloads small. The deaths
+  feed reuses the `death_events (died_at desc, id desc)` index; runs page by
+  run start over the season's visible events (a few hundred rows at this
+  group's scale).
+- Frontend: `/:seasonSlug/deaths` and `/:seasonSlug/runs` (one lazy-loaded
+  `ActivityPage`, filters as slugs in the URL), links from the profile and
+  dungeon pages (`ActivityLinks`), and `NemesisBossCard` on the profile. The
+  queries persist like the leaderboards ([OFFLINE.md](./OFFLINE.md)), and
+  editor corrections and held-upload fixes invalidate them.
+- Editor-only "Review" links appear only while the editor link is unlocked;
+  they open `/review?seasonId=&playerId=&dungeonId=` with those filters set.
+- Not shown: whether a key was completed. Contract v1 has no run outcome, so
+  that needs a coordinated contract change.

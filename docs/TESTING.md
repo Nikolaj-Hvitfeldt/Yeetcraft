@@ -103,11 +103,19 @@ PostgreSQL integration tests for the repository package. They **fail fast** when
 | `stats_integration_test.go` | PATCH, season isolation, ordering, rollback |
 | `ledger_integration_test.go` | Old-vs-new read parity (pre-Phase-3 read SQL over a temp table of absolute values vs the new view-based reads, at baseline and after mixed ingest/correction/PATCH), manual adjustment replace, `expectedRevision` / stale batch, last-writer-wins without revision |
 | `ingest_integration_test.go` | Atomic batch, replay, duplicates, `batch_conflict`, `event_id_conflict` (stored and quarantined), unknown GUID quarantine then resolution, unmapped map ID, season `needs_review` (gap, stale hint, out-of-pool dungeon), mixed ordering, database-failure rollback, concurrent installations |
-| `migration_integration_test.go` | Applies the frozen `db/testdata/pre_005_schema.sql` plus the real migrations 005–007 in rolled-back scratch schemas: each file is self-transactional with a lock timeout; 005 is additive (totals preserved, old columns still readable) and its parity guard aborts on a corrupted baseline; the 005 bridge turns old-backend PATCH writes into `manual` adjustments and ignores new-backend writes; 006 is idempotent; 007 drops the old columns and refuses to run before 005; `schema.sql` equals pre-005 + 002 + 005 + 006 + 007 (`TestSchemaSQLMatchesMigrationChain`) |
+| `migration_integration_test.go` | Applies the frozen `db/testdata/pre_005_schema.sql` plus the real migrations 005–007 in rolled-back scratch schemas: each file is self-transactional with a lock timeout; 005 is additive (totals preserved, old columns still readable) and its parity guard aborts on a corrupted baseline; the 005 bridge turns old-backend PATCH writes into `manual` adjustments and ignores new-backend writes; 006 is idempotent; 007 drops the old columns and refuses to run before 005; `schema.sql` equals pre-005 + 002 + 005 + 006 + 007 + 008, with 008 applied twice (`TestSchemaSQLMatchesMigrationChain`) |
 | `db_hardening_integration_test.go` | A resolved review item refusing a changed fingerprint; ingest waiting for a concurrent GUID assignment (and a parallel assign/ingest run leaving no stale item); reprocess across batches keeping each delivering batch; unique `players.slug` matching `slug.ToSlug`; near-duplicate deaths from a second installation logged without GUIDs |
 | `corrections_integration_test.go` | Transition math incl. death→yeet preserving totals, idempotent replay, idempotency conflict, stale event revision, no-op, negative-total rollback, duplicate ingest not resetting a correction |
 | `review_integration_test.go` | Event feed filters, keyset paging, no GUIDs; death→yeet→death and ignored totals using feed revisions; stale revision rejected without changes; assign character / dungeon accepting every held death, refusals (different GUID, GUID on another character, map conflict), ingest precedence, re-check never dropping a held item, season fix then re-check, original batch replay unchanged |
+| `public_events_integration_test.go` | Phase 7 public reads: ignored and held deaths hidden, no GUIDs or client ids in the JSON, catalog names and id fallbacks, player/dungeon/run/season filters, keyset paging of deaths and runs, per-player run counts, Nemesis Boss across alts (yeets count, ignored and uncatalogued ids do not, tie to the most recent death) |
 | `season_bounds_integration_test.go`, `players_integration_test.go` | Season bounds constraints, roster |
+
+One integration test also lives in the handler package:
+`internal/handler/public_events_integration_test.go` uploads deaths through
+the real companion ingest handler, ignores one through the corrections
+handler, and reads the public routes as raw JSON over HTTP to prove that no
+GUID, client id, ignored event, or held upload reaches them. The
+`-tags=integration ./...` runs below include it.
 
 ### testdb applies `schema.sql` only
 
