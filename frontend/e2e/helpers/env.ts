@@ -18,8 +18,8 @@ export function requireE2EEnvironment(): E2EEnvironment {
     throw new Error('TEST_DATABASE_URL must be set for Playwright E2E runs')
   }
 
-  if (!testDatabaseURLIncludesTestSuffix(testDatabaseURL)) {
-    throw new Error('TEST_DATABASE_URL must point at a database whose name contains _test')
+  if (!testDatabaseURLHasTestSuffix(testDatabaseURL)) {
+    throw new Error('TEST_DATABASE_URL must be a postgres:// URI whose database name ends in _test')
   }
 
   const apiKey = process.env.API_KEY?.trim() ?? ''
@@ -45,14 +45,26 @@ export function requireE2EEnvironment(): E2EEnvironment {
   }
 }
 
-export function testDatabaseURLIncludesTestSuffix(databaseURL: string): boolean {
+const TEST_DATABASE_NAME_TAIL = '_test'
+
+/**
+ * Same rule as the backend guard (`testdb.RequireTestDatabaseName`): the
+ * database name must end in `_test` and have something before it, so
+ * `prod_testimonials` or `staging_test_copy` are refused. A URL that cannot
+ * be parsed is refused too.
+ */
+export function testDatabaseURLHasTestSuffix(databaseURL: string): boolean {
+  let databaseName: string
   try {
     const parsed = new URL(databaseURL)
-    const databaseName = parsed.pathname.replace(/^\//, '').split('/')[0] ?? ''
-    return databaseName.includes('_test')
+    databaseName = decodeURIComponent(parsed.pathname.replace(/^\//, ''))
   } catch {
-    return databaseURL.includes('_test')
+    return false
   }
+  return (
+    databaseName.length > TEST_DATABASE_NAME_TAIL.length &&
+    databaseName.endsWith(TEST_DATABASE_NAME_TAIL)
+  )
 }
 
 export function buildWebServerEnvironment(environment: E2EEnvironment): Record<string, string> {

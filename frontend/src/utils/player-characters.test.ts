@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { PLAYERS_BY_KEY } from '../data/player-characters'
 import { getPlayerProfile, getRegistryPlayerKey } from './player-characters'
 
 describe('getRegistryPlayerKey', () => {
@@ -16,13 +17,12 @@ describe('getRegistryPlayerKey', () => {
 
 describe('getPlayerProfile', () => {
   it('returns roles, characters, and playerKey for known players', () => {
+    expect(PLAYERS_BY_KEY.seb?.characters).toHaveLength(2)
     expect(getPlayerProfile('Seb')).toEqual({
       playerKey: 'seb',
       roles: ['DPS', 'Healer'],
-      characters: [
-        { name: 'MostDope', wowClass: 'warlock' },
-        { name: 'Nudelkriger', wowClass: 'priest' },
-      ],
+      // The shipped fallback registry (real roster data), not test data.
+      characters: PLAYERS_BY_KEY.seb?.characters,
     })
   })
 

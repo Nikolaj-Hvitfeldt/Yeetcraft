@@ -3,6 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchPlayerRoster } from '../api/api'
+import { PLAYERS_BY_KEY } from '../data/player-characters'
 import type { PlayerRosterEntry, PlayersResponse } from '../api/types'
 import { queryKeys } from '../lib/query-keys'
 import { resolvePlayerCharacters, usePlayerRoster } from './usePlayerRoster'
@@ -18,7 +19,7 @@ const sebRosterPlayer: PlayerRosterEntry = {
   characters: [
     {
       id: 'c-1',
-      name: 'MostDope',
+      name: 'Testchar A1',
       realm: null,
       region: null,
       classKey: 'warlock',
@@ -27,7 +28,7 @@ const sebRosterPlayer: PlayerRosterEntry = {
     },
     {
       id: 'c-2',
-      name: 'Nudelkriger',
+      name: 'Testchar A2',
       realm: null,
       region: null,
       classKey: 'priest',
@@ -90,8 +91,8 @@ describe('resolvePlayerCharacters', () => {
         displayName: 'Seb',
       }),
     ).toEqual([
-      { name: 'MostDope', wowClass: 'warlock' },
-      { name: 'Nudelkriger', wowClass: 'priest' },
+      { name: 'Testchar A1', wowClass: 'warlock' },
+      { name: 'Testchar A2', wowClass: 'priest' },
     ])
   })
 
@@ -112,8 +113,8 @@ describe('resolvePlayerCharacters', () => {
         displayName: '  SEB ',
       }),
     ).toEqual([
-      { name: 'MostDope', wowClass: 'warlock' },
-      { name: 'Nudelkriger', wowClass: 'priest' },
+      { name: 'Testchar A1', wowClass: 'warlock' },
+      { name: 'Testchar A2', wowClass: 'priest' },
     ])
   })
 
@@ -128,16 +129,14 @@ describe('resolvePlayerCharacters', () => {
   })
 
   it('falls back to hardcoded characters only when the roster cache is empty', () => {
+    expect(PLAYERS_BY_KEY.seb?.characters).toHaveLength(2)
     expect(
       resolvePlayerCharacters({
         rosterPlayers: undefined,
         playerId: 'p-seb',
         displayName: 'Seb',
       }),
-    ).toEqual([
-      { name: 'MostDope', wowClass: 'warlock' },
-      { name: 'Nudelkriger', wowClass: 'priest' },
-    ])
+    ).toEqual(PLAYERS_BY_KEY.seb?.characters)
   })
 
   it('omits wowClass when classKey is unknown', () => {

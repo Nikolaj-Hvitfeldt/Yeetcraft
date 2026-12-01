@@ -37,7 +37,9 @@ describe('ApiError classification', () => {
 
 describe('getUserFacingErrorMessage', () => {
   it('maps auth errors', () => {
-    expect(getUserFacingErrorMessage(new ApiError('auth', 'Unauthorized'))).toContain('access link')
+    expect(getUserFacingErrorMessage(new ApiError('auth', 'Unauthorized'))).toBe(
+      'This editor link is no longer valid. Ask for a new one.',
+    )
   })
 
   it('maps forbidden errors', () => {

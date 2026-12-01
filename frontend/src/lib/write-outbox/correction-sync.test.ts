@@ -82,7 +82,7 @@ function freshEvent(category: DeathEvent['category'], revision: number): DeathEv
     ordinal: 0,
     encounterId: null,
     player: { id: 'p1', displayName: 'Seb' },
-    character: { id: 'c1', name: 'MostDope', classKey: 'warlock' },
+    character: { id: 'c1', name: 'Testchar A1', classKey: 'warlock' },
     season: { id: 's1', name: 'Season' },
     dungeon: { id: 'd1', name: 'Alpha', shortName: null },
     run: { id: 'r1', keystoneLevel: 12, startedAt: '2025-03-01T20:00:00Z', challengeMapId: 9001 },

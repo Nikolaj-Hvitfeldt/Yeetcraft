@@ -415,4 +415,3 @@ if ($Failures.Count -gt 0) {
 }
 
 Write-Host "`nValidate passed. Validator: $AjvCli ($AjvLibNote)."
-Write-Host "Deferred CI: GitHub Actions for this script; companion go-test drift harness (Phase 2/3)."
