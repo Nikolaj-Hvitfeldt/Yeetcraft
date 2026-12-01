@@ -55,7 +55,7 @@
   h4,
   h5,
   h6 {
-    color: var(--color-accent-primary);
+    color: var(--color-accent-primary-text);
     font-family: var(--font-heading);
     font-weight: var(--text-weight-semibold);
     letter-spacing: 0.025em;

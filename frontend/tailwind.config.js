@@ -45,6 +45,13 @@ export default {
           gold: 'var(--color-brand-gold)',
         },
       },
+      // `text-accent-primary` reads the contrast-safe text token; `bg-`, `border-`
+      // and `ring-accent-primary` keep the fill colour from `colors` above.
+      textColor: {
+        accent: {
+          primary: 'var(--color-accent-primary-text)',
+        },
+      },
       fontFamily: {
         heading: 'var(--font-heading)',
         body: 'var(--font-body)',

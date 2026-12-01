@@ -125,7 +125,7 @@ Requires `YEETCRAFT_TEST_MODE=1`, `TEST_DATABASE_URL` pointing at a `_test` data
 
 ## 5. Playwright E2E
 
-Chromium-only smoke tests. The E2E API also gets a synthetic, non-secret `COMPANION_API_KEY` (`e2e/helpers/constants.ts`) so review specs can upload deaths. Playwright starts its own Go API on port **18080** and Vite preview on **14173** (not dev ports 8080/4173). Service workers are blocked. The E2E frontend build targets `http://127.0.0.1:18080` directly.
+Chromium smoke tests (desktop and a Pixel 7 phone viewport). The E2E API also gets a synthetic, non-secret `COMPANION_API_KEY` (`e2e/helpers/constants.ts`) so review specs can upload deaths. Playwright starts its own Go API on port **18080** and Vite preview on **14173** (not dev ports 8080/4173). Service workers are blocked. The E2E frontend build targets `http://127.0.0.1:18080` directly.
 
 ```powershell
 # From repository root (Docker testdb already prepared)
@@ -141,12 +141,24 @@ npm run test:e2e:ui
 | ------- | ------- |
 | `setup` | Validates env, resets/verifies test DB via `cmd/testdb` |
 | `chromium-read` | Public-read smoke (no writes) |
-| `chromium-write` | Write-access tests and the Review page (`tests/write/review.spec.ts`: uploads synthetic deaths through the real companion route, reclassifies death→yeet→death→ignored while checking totals, a held upload stays after re-check); serial (`workers: 1`) with per-test `reset`/`verify` |
+| `mobile-read` | Same read smoke on a phone viewport (Pixel 7), plus phone layout checks (`tests/mobile/`: no horizontal scroll on home, profile and Review) |
+| `chromium-write` | Write-access tests and the Review page (`tests/write/review.spec.ts`: uploads synthetic deaths through the real companion route, reclassifies death→yeet→death→ignored while checking totals, a held upload stays after re-check), an offline save that syncs on reconnect (`offline-outbox.spec.ts`), and a forced `stale_revision` conflict resolved with Re-apply and with Discard (`stats-conflict.spec.ts`); serial (`workers: 1`) with per-test `reset`/`verify` |
+| `mobile-write` | The Review page specs on a phone viewport; runs after `chromium-write` |
+
+**The write projects own the database.** Write specs `reset` and mutate the
+shared `_test` database, and read specs `verify` its seeded baseline. So
+`chromium-write` depends on both read projects (it starts only after they
+finish), `mobile-write` depends on `chromium-write`, and each write project
+uses one worker. Read projects may run in parallel with each other, never with
+a write project. Keep new mutating specs under `tests/write/`.
 
 ```powershell
 npm run test:e2e -- --project=chromium-read
 npm run test:e2e -- --project=chromium-write
 ```
+
+Running one write project with `--project` also runs the projects it depends
+on; add `--no-deps` to skip them.
 
 Install Chromium once if needed:
 
