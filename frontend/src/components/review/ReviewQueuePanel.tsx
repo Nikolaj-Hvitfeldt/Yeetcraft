@@ -8,7 +8,7 @@ import {
   type ReviewResolutionAction,
 } from '../../hooks/useReview'
 import { getUserFacingErrorMessage } from '../../utils/api-error'
-import { describeReprocess, summarizeReprocess } from '../../utils/review-format'
+import { countOpenItems, describeReprocess, summarizeReprocess } from '../../utils/review-format'
 import { PanelState } from '../ui/PanelState'
 import { ReviewItemCard } from './ReviewItemCard'
 
@@ -28,9 +28,7 @@ export function ReviewQueuePanel() {
   const resolution = useReviewResolution()
   const queue = queueQuery.data
   const items = queue?.items ?? []
-  const openTotal = queue
-    ? Object.values(queue.openCounts).reduce((sum, count) => sum + count, 0)
-    : 0
+  const openTotal = queue ? countOpenItems(queue.openCounts) : 0
   const disabled = !isOnline || resolution.isPending
 
   function run(action: ReviewResolutionAction) {

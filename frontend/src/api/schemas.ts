@@ -1,13 +1,13 @@
 import { z } from 'zod'
 
-export const SeasonSummarySchema = z.object({
+const SeasonSummarySchema = z.object({
   id: z.string(),
   name: z.string(),
   expansion: z.string().nullable(),
   isCurrent: z.boolean(),
 })
 
-export const LeaderboardEntrySchema = z.object({
+const LeaderboardEntrySchema = z.object({
   playerId: z.string(),
   displayName: z.string(),
   avatarUrl: z.string().nullable(),
@@ -16,13 +16,13 @@ export const LeaderboardEntrySchema = z.object({
   totalMistakes: z.number(),
 })
 
-export const PlayerSummarySchema = z.object({
+const PlayerSummarySchema = z.object({
   id: z.string(),
   displayName: z.string(),
   avatarUrl: z.string().nullable(),
 })
 
-export const CharacterRosterSchema = z.object({
+const CharacterRosterSchema = z.object({
   id: z.string(),
   name: z.string(),
   realm: z.string().nullable(),
@@ -32,7 +32,7 @@ export const CharacterRosterSchema = z.object({
   displayOrder: z.number(),
 })
 
-export const PlayerRosterEntrySchema = z.object({
+const PlayerRosterEntrySchema = z.object({
   id: z.string(),
   displayName: z.string(),
   avatarUrl: z.string().nullable(),
@@ -43,7 +43,7 @@ export const PlayersResponseSchema = z.object({
   players: z.array(PlayerRosterEntrySchema),
 })
 
-export const DungeonSummarySchema = z.object({
+const DungeonSummarySchema = z.object({
   id: z.string(),
   name: z.string(),
   shortName: z.string().nullable(),
@@ -53,7 +53,7 @@ export const DungeonSummarySchema = z.object({
   totalMistakes: z.number(),
 })
 
-export const PlayerDungeonSummarySchema = z.object({
+const PlayerDungeonSummarySchema = z.object({
   id: z.string(),
   name: z.string(),
   shortName: z.string().nullable(),
@@ -68,9 +68,9 @@ export const PlayerDungeonSummarySchema = z.object({
  * Optional on reads and writes so the client keeps working against a backend
  * that has not shipped revision support yet.
  */
-export const AggregateRevisionSchema = z.number().int().min(0)
+const AggregateRevisionSchema = z.number().int().min(0)
 
-export const PlayerDungeonStatsSchema = z.object({
+const PlayerDungeonStatsSchema = z.object({
   dungeon: PlayerDungeonSummarySchema,
   deaths: z.number(),
   yeets: z.number(),
@@ -87,7 +87,7 @@ export const PlayerStatsResponseSchema = z.object({
   dungeons: z.array(PlayerDungeonStatsSchema),
 })
 
-export const StatRowSchema = z.object({
+const StatRowSchema = z.object({
   playerId: z.string(),
   seasonId: z.string(),
   dungeonId: z.string(),
@@ -97,7 +97,7 @@ export const StatRowSchema = z.object({
   revision: AggregateRevisionSchema.optional(),
 })
 
-export const SetStatsBatchDungeonUpdateSchema = z.object({
+const SetStatsBatchDungeonUpdateSchema = z.object({
   dungeonId: z.string(),
   deaths: z.number().int().min(0),
   yeets: z.number().int().min(0),
@@ -124,7 +124,7 @@ export const CurrentSeasonDungeonsResponseSchema = z.object({
   dungeons: z.array(DungeonSummarySchema),
 })
 
-export const SeasonLeaderPlayerSchema = z.object({
+const SeasonLeaderPlayerSchema = z.object({
   playerId: z.string(),
   displayName: z.string(),
   avatarUrl: z.string().nullable(),
@@ -132,7 +132,7 @@ export const SeasonLeaderPlayerSchema = z.object({
   deaths: z.number(),
 })
 
-export const SeasonTopPlayerSchema = z.object({
+const SeasonTopPlayerSchema = z.object({
   playerId: z.string(),
   displayName: z.string(),
   avatarUrl: z.string().nullable(),
@@ -141,20 +141,20 @@ export const SeasonTopPlayerSchema = z.object({
   totalDeaths: z.number(),
 })
 
-export const DungeonMistakeLeaderSchema = z.object({
+const DungeonMistakeLeaderSchema = z.object({
   dungeonId: z.string(),
   playerId: z.string(),
   totalMistakes: z.number(),
 })
 
-export const DungeonReferenceSchema = z.object({
+const DungeonReferenceSchema = z.object({
   id: z.string(),
   name: z.string(),
   shortName: z.string().nullable(),
   displayOrder: z.number(),
 })
 
-export const DungeonLeaderboardEntrySchema = z.object({
+const DungeonLeaderboardEntrySchema = z.object({
   playerId: z.string(),
   displayName: z.string(),
   avatarUrl: z.string().nullable(),
@@ -181,19 +181,12 @@ export const SeasonLeadersResponseSchema = z.object({
 export type SeasonSummary = z.infer<typeof SeasonSummarySchema>
 export type LeaderboardEntry = z.infer<typeof LeaderboardEntrySchema>
 export type PlayerSummary = z.infer<typeof PlayerSummarySchema>
-export type CharacterRosterEntry = z.infer<typeof CharacterRosterSchema>
 export type PlayerRosterEntry = z.infer<typeof PlayerRosterEntrySchema>
 export type PlayersResponse = z.infer<typeof PlayersResponseSchema>
 export type DungeonSummary = z.infer<typeof DungeonSummarySchema>
-export type DungeonReference = z.infer<typeof DungeonReferenceSchema>
 export type DungeonLeaderboardEntry = z.infer<typeof DungeonLeaderboardEntrySchema>
-export type DungeonLeaderboardResponse = z.infer<typeof DungeonLeaderboardResponseSchema>
 export type DungeonStats = z.infer<typeof PlayerDungeonStatsSchema>
 export type PlayerStatsResponse = z.infer<typeof PlayerStatsResponseSchema>
-export type SeasonsResponse = z.infer<typeof SeasonsResponseSchema>
-export type CurrentSeasonDungeonsResponse = z.infer<typeof CurrentSeasonDungeonsResponseSchema>
-export type SeasonLeaderPlayer = z.infer<typeof SeasonLeaderPlayerSchema>
-export type SeasonTopPlayer = z.infer<typeof SeasonTopPlayerSchema>
 export type DungeonMistakeLeader = z.infer<typeof DungeonMistakeLeaderSchema>
 export type SeasonLeadersResponse = z.infer<typeof SeasonLeadersResponseSchema>
 export type StatRow = z.infer<typeof StatRowSchema>
@@ -202,13 +195,13 @@ export type StatRow = z.infer<typeof StatRowSchema>
 
 export const EventCategorySchema = z.enum(['death', 'yeet', 'ignored'])
 
-export const ReviewReasonCodeSchema = z.enum([
+const ReviewReasonCodeSchema = z.enum([
   'unknown_character',
   'unmapped_challenge_map',
   'season_needs_review',
 ])
 
-export const EventCauseSchema = z.object({
+const EventCauseSchema = z.object({
   sourceType: z.string(),
   spellId: z.number().int().nullable(),
   creatureId: z.number().int().nullable(),
@@ -218,7 +211,7 @@ export const EventCauseSchema = z.object({
   confidence: z.string(),
 })
 
-export const DeathEventSchema = z.object({
+const DeathEventSchema = z.object({
   serverEventId: z.string(),
   category: EventCategorySchema,
   revision: z.number().int().min(1),
@@ -256,7 +249,7 @@ export const DeathEventResponseSchema = z.object({
   event: DeathEventSchema,
 })
 
-export const ReviewItemSchema = z.object({
+const ReviewItemSchema = z.object({
   id: z.string(),
   reasonCode: ReviewReasonCodeSchema,
   status: z.enum(['open', 'resolved']),

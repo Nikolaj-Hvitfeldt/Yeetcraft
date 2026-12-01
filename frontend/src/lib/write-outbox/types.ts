@@ -16,8 +16,6 @@ export type WriteStatus = 'pending' | 'syncing' | 'failed' | 'conflict'
 /** Statuses whose payload is overlaid on cached reads as optimistic data. */
 export const OPTIMISTIC_WRITE_STATUSES: readonly WriteStatus[] = ['pending', 'syncing']
 
-export type WriteType = 'set-player-stats' | 'correct-death-event'
-
 type PendingWriteBase = {
   id: string
   createdAt: string
@@ -115,7 +113,7 @@ export function getWriteVersion(write: Pick<PendingWrite, 'version'>): number {
   return write.version ?? 0
 }
 
-export function buildSetPlayerStatsDedupeKey(playerId: string, seasonId: string): string {
+function buildSetPlayerStatsDedupeKey(playerId: string, seasonId: string): string {
   return `set-player-stats:${playerId}:${seasonId}`
 }
 

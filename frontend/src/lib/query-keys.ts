@@ -1,4 +1,4 @@
-export const PERSISTED_QUERY_ROOTS = [
+const PERSISTED_QUERY_ROOTS = [
   'seasons',
   'season-leaders',
   'season-dungeons',

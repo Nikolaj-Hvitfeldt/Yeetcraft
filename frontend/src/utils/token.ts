@@ -92,11 +92,15 @@ function notifyWriteAccessChanged(): void {
   }
 }
 
+function parseHashParams(hash: string): URLSearchParams {
+  return new URLSearchParams(hash.replace(/^#/, ''))
+}
+
 /**
  * Reads the key from `#token=` (preferred) or a legacy `?token=` link.
  */
 function readTokenFromUrl(): string | null {
-  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+  const hashParams = parseHashParams(window.location.hash)
   const fromHash = hashParams.get(TOKEN_PARAM)?.trim()
   if (fromHash) return fromHash
 
@@ -227,7 +231,7 @@ function handleStorageEvent(event: StorageEvent): void {
 function handleHashChange(): void {
   // Opening a `#token=` link in a tab already on the same page only changes
   // the fragment (no reload), so capture and strip it here too.
-  if (new URLSearchParams(window.location.hash.replace(/^#/, '')).has(TOKEN_PARAM)) {
+  if (parseHashParams(window.location.hash).has(TOKEN_PARAM)) {
     captureTokenFromUrl()
   }
 }
@@ -243,7 +247,7 @@ if (typeof window !== 'undefined') {
  */
 function cleanTokenFromUrl(): void {
   const url = new URL(window.location.href)
-  const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''))
+  const hashParams = parseHashParams(url.hash)
   const hasHashToken = hashParams.has(TOKEN_PARAM)
   const hasQueryToken = url.searchParams.has(TOKEN_PARAM)
   if (!hasHashToken && !hasQueryToken) return

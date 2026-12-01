@@ -2,8 +2,10 @@ import { expect, test, type Page } from '@playwright/test'
 
 import { requireE2EEnvironment } from '../../helpers/env'
 import {
+  INVALID_EDITOR_LINK_MESSAGE,
   INVALID_WRITE_TOKEN,
   PLAYER_SEB,
+  REVIEW_PATH,
   SEASON_HOME_PATH,
   buildLegacyTokenUnlockPath,
   buildTokenUnlockPath,
@@ -11,8 +13,6 @@ import {
 } from '../../helpers/fixtures'
 
 test.describe.configure({ mode: 'serial' })
-
-const INVALID_LINK_MESSAGE = 'This editor link is no longer valid. Ask for a new one.'
 
 /** Records every request URL the page makes, so a test can prove the key never left the browser. */
 function recordRequestUrls(page: Page): string[] {
@@ -116,14 +116,16 @@ test.describe('editor link', () => {
   })
 
   test('a rejected link explains itself on the Review page and profile', async ({ page }) => {
-    await page.goto(buildTokenUnlockPath('/review', INVALID_WRITE_TOKEN))
+    await page.goto(buildTokenUnlockPath(REVIEW_PATH, INVALID_WRITE_TOKEN))
 
-    await expect(page.getByRole('alert')).toHaveText(INVALID_LINK_MESSAGE)
+    await expect(page.getByRole('alert')).toHaveText(INVALID_EDITOR_LINK_MESSAGE)
     expect(await page.evaluate(() => localStorage.getItem('yeetcraft_token'))).toBeNull()
 
     await page.goto(playerProfilePath(PLAYER_SEB.slug))
     await expect(page.getByRole('heading', { name: PLAYER_SEB.name, level: 1 })).toBeVisible()
-    await expect(page.getByRole('status').filter({ hasText: INVALID_LINK_MESSAGE })).toBeVisible()
+    await expect(
+      page.getByRole('status').filter({ hasText: INVALID_EDITOR_LINK_MESSAGE }),
+    ).toBeVisible()
     await expect(page.getByRole('button', { name: 'Edit Stats' })).toHaveCount(0)
   })
 

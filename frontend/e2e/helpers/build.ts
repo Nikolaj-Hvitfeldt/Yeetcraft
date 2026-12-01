@@ -25,7 +25,7 @@ export function buildE2EFrontend(): void {
   assertBuiltApiTarget()
 }
 
-export function assertBuiltApiTarget(): void {
+function assertBuiltApiTarget(): void {
   if (!fs.existsSync(distDirectory)) {
     throw new Error(`Expected E2E build output at ${distDirectory}`)
   }
