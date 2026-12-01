@@ -156,6 +156,18 @@ describe('captureTokenFromUrl', () => {
     expect(hasWriteAccess()).toBe(true)
   })
 
+  it('still removes a rejected key from storage when another write fails', () => {
+    localStorage.setItem('yeetcraft_token', 'old-key')
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+
+    clearAccessTokenIfMatches('old-key')
+
+    expect(localStorage.getItem('yeetcraft_token')).toBeNull()
+    expect(getAccessToken()).toBeNull()
+  })
+
   it('strips the URL even when reading it throws', () => {
     Object.defineProperty(window, 'location', {
       configurable: true,

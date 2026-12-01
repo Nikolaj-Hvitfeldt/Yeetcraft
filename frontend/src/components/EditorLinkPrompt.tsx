@@ -32,7 +32,7 @@ export function EditorLinkPrompt() {
       role="alertdialog"
       aria-labelledby="editor-link-prompt-title"
       aria-describedby="editor-link-prompt-body"
-      className="fixed bottom-4 left-1/2 z-50 w-[min(92vw,28rem)] -translate-x-1/2 rounded-2xl border border-border-subtle bg-surface-secondary/95 px-md py-sm shadow-lg backdrop-blur-sm"
+      className="fixed top-4 left-1/2 z-50 w-[min(92vw,28rem)] -translate-x-1/2 rounded-2xl border border-border-subtle bg-surface-secondary/95 px-md py-sm shadow-lg backdrop-blur-sm"
     >
       <p id="editor-link-prompt-title" className="text-sm font-semibold text-text-primary">
         Use this editor link?

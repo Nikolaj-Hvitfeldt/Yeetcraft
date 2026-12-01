@@ -25,7 +25,7 @@ const writeAccessListeners = new Set<WriteAccessListener>()
  * privacy settings, some embedded webviews). Access then lasts for this tab.
  */
 const memoryStore = new Map<string, string>()
-/** Set once `localStorage` throws; from then on this tab uses `memoryStore`. */
+/** Set once reading `localStorage` throws; from then on reads use `memoryStore`. */
 let storageUnavailable = false
 
 /** A link key that differs from the stored one, waiting for the editor to confirm. */
@@ -42,24 +42,23 @@ function readStored(key: string): string | null {
   return memoryStore.get(key) ?? null
 }
 
+// Writes always try localStorage too: a write can fail on its own (quota) while
+// reads still work, so only a failing read switches this tab to memory.
 function writeStored(key: string, value: string): void {
-  // Always keep the in-memory copy so a later storage failure keeps this tab working.
   memoryStore.set(key, value)
-  if (storageUnavailable) return
   try {
     globalThis.localStorage.setItem(key, value)
   } catch {
-    storageUnavailable = true
+    // Blocked or full: the in-memory copy covers reads once storage reads fail.
   }
 }
 
 function removeStored(key: string): void {
   memoryStore.delete(key)
-  if (storageUnavailable) return
   try {
     globalThis.localStorage.removeItem(key)
   } catch {
-    storageUnavailable = true
+    // Blocked: nothing persisted to remove.
   }
 }
 
