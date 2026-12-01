@@ -232,11 +232,22 @@ func TestUpsertTransactionRollback(t *testing.T) {
 	}
 	defer transaction.Rollback(ctx)
 
-	if _, err := upsertStatValues(ctx, transaction, testdb.PlayerSebID, testdb.SeasonID, testdb.DungeonAlphaID, 10, 10); err != nil {
-		t.Fatalf("first upsert in transaction: %v", err)
+	sebAlpha := aggregateCell{PlayerID: testdb.PlayerSebID, SeasonID: testdb.SeasonID, DungeonID: testdb.DungeonAlphaID}
+	if _, err := lockAggregateCell(ctx, transaction, sebAlpha); err != nil {
+		t.Fatalf("lock cell in transaction: %v", err)
+	}
+	if err := replaceManualAdjustments(ctx, transaction, sebAlpha, 7, 9); err != nil {
+		t.Fatalf("replace manual adjustments in transaction: %v", err)
+	}
+	if _, err := refreshAggregateCell(ctx, transaction, sebAlpha); err != nil {
+		t.Fatalf("refresh cell in transaction: %v", err)
 	}
 
-	_, err = upsertStatValues(ctx, transaction, testdb.PlayerSebID, testdb.IsolationSeasonID, testdb.DungeonBetaID, 1, 1)
+	_, err = lockAggregateCell(ctx, transaction, aggregateCell{
+		PlayerID:  testdb.PlayerSebID,
+		SeasonID:  testdb.IsolationSeasonID,
+		DungeonID: testdb.DungeonBetaID,
+	})
 	if err == nil {
 		t.Fatal("expected FK failure for dungeon not linked to isolation season")
 	}

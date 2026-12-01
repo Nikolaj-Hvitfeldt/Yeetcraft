@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,16 +17,6 @@ var (
 	ErrNotFound              = errors.New("resource not found")
 	ErrNegativeStat          = errors.New("stat value cannot be below zero")
 )
-
-const upsertStatsQuery = `
-	insert into player_dungeon_stats (player_id, season_id, dungeon_id, deaths, yeets)
-	values ($1::uuid, $2::uuid, $3::uuid, $4, $5)
-	on conflict (player_id, season_id, dungeon_id)
-	do update set
-		deaths = excluded.deaths,
-		yeets = excluded.yeets
-	returning player_id::text, season_id::text, dungeon_id::text, deaths, yeets, deaths + yeets as total_mistakes
-`
 
 type StatsRepository struct {
 	pool *pgxpool.Pool
@@ -68,6 +59,8 @@ type DungeonStats struct {
 	Deaths        int            `json:"deaths"`
 	Yeets         int            `json:"yeets"`
 	TotalMistakes int            `json:"totalMistakes"`
+	// Revision is the aggregate cell revision for PATCH expectedRevision (ADR 002).
+	Revision int `json:"revision"`
 }
 
 type PlayerStats struct {
@@ -86,6 +79,7 @@ type StatRow struct {
 	Deaths        int    `json:"deaths"`
 	Yeets         int    `json:"yeets"`
 	TotalMistakes int    `json:"totalMistakes"`
+	Revision      int    `json:"revision"`
 }
 
 type DungeonReference struct {
@@ -139,13 +133,13 @@ func (statsRepository StatsRepository) listLeaderboardForResolvedSeason(ctx cont
 			players.id::text,
 			players.display_name,
 			players.avatar_url,
-			coalesce(sum(player_dungeon_stats.deaths), 0)::int as total_deaths,
-			coalesce(sum(player_dungeon_stats.yeets), 0)::int as total_yeets,
-			(coalesce(sum(player_dungeon_stats.deaths), 0) + coalesce(sum(player_dungeon_stats.yeets), 0))::int as total_mistakes
+			coalesce(sum(player_dungeon_totals.deaths), 0)::int as total_deaths,
+			coalesce(sum(player_dungeon_totals.yeets), 0)::int as total_yeets,
+			(coalesce(sum(player_dungeon_totals.deaths), 0) + coalesce(sum(player_dungeon_totals.yeets), 0))::int as total_mistakes
 		from players
-		left join player_dungeon_stats
-			on player_dungeon_stats.player_id = players.id
-			and player_dungeon_stats.season_id = $1::uuid
+		left join player_dungeon_totals
+			on player_dungeon_totals.player_id = players.id
+			and player_dungeon_totals.season_id = $1::uuid
 		group by players.id, players.display_name, players.avatar_url
 		order by total_mistakes desc, total_yeets desc, players.display_name asc
 	`
@@ -213,10 +207,15 @@ func (statsRepository StatsRepository) GetPlayerStats(ctx context.Context, playe
 			dungeons.name,
 			dungeons.short_name,
 			season_dungeons.display_order,
-			coalesce(player_dungeon_stats.deaths, 0)::int as deaths,
-			coalesce(player_dungeon_stats.yeets, 0)::int as yeets
+			coalesce(player_dungeon_totals.deaths, 0)::int as deaths,
+			coalesce(player_dungeon_totals.yeets, 0)::int as yeets,
+			coalesce(player_dungeon_stats.revision, 0)::int as revision
 		from season_dungeons
 		join dungeons on dungeons.id = season_dungeons.dungeon_id
+		left join player_dungeon_totals
+			on player_dungeon_totals.season_id = season_dungeons.season_id
+			and player_dungeon_totals.dungeon_id = season_dungeons.dungeon_id
+			and player_dungeon_totals.player_id = $1::uuid
 		left join player_dungeon_stats
 			on player_dungeon_stats.season_id = season_dungeons.season_id
 			and player_dungeon_stats.dungeon_id = season_dungeons.dungeon_id
@@ -246,6 +245,7 @@ func (statsRepository StatsRepository) GetPlayerStats(ctx context.Context, playe
 			&dungeonStats.Dungeon.DisplayOrder,
 			&dungeonStats.Deaths,
 			&dungeonStats.Yeets,
+			&dungeonStats.Revision,
 		); err != nil {
 			return PlayerStats{}, fmt.Errorf("scan player stats: %w", err)
 		}
@@ -313,14 +313,14 @@ func (statsRepository StatsRepository) ListSeasonDungeons(ctx context.Context, s
 			dungeons.name,
 			dungeons.short_name,
 			season_dungeons.display_order,
-			coalesce(sum(player_dungeon_stats.deaths), 0)::int as total_deaths,
-			coalesce(sum(player_dungeon_stats.yeets), 0)::int as total_yeets,
-			(coalesce(sum(player_dungeon_stats.deaths), 0) + coalesce(sum(player_dungeon_stats.yeets), 0))::int as total_mistakes
+			coalesce(sum(player_dungeon_totals.deaths), 0)::int as total_deaths,
+			coalesce(sum(player_dungeon_totals.yeets), 0)::int as total_yeets,
+			(coalesce(sum(player_dungeon_totals.deaths), 0) + coalesce(sum(player_dungeon_totals.yeets), 0))::int as total_mistakes
 		from season_dungeons
 		join dungeons on dungeons.id = season_dungeons.dungeon_id
-		left join player_dungeon_stats
-			on player_dungeon_stats.season_id = season_dungeons.season_id
-			and player_dungeon_stats.dungeon_id = season_dungeons.dungeon_id
+		left join player_dungeon_totals
+			on player_dungeon_totals.season_id = season_dungeons.season_id
+			and player_dungeon_totals.dungeon_id = season_dungeons.dungeon_id
 		where season_dungeons.season_id = $1::uuid
 		group by dungeons.id, dungeons.name, dungeons.short_name, season_dungeons.display_order
 		order by season_dungeons.display_order asc, dungeons.name asc
@@ -380,7 +380,7 @@ func (statsRepository StatsRepository) ListDungeonLeaderboard(ctx context.Contex
 			coalesce(pds.yeets, 0)::int as yeets,
 			(coalesce(pds.deaths, 0) + coalesce(pds.yeets, 0))::int as total_mistakes
 		from players
-		left join player_dungeon_stats pds
+		left join player_dungeon_totals pds
 			on pds.player_id = players.id
 			and pds.season_id = $1::uuid
 			and pds.dungeon_id = $2::uuid
@@ -435,7 +435,7 @@ func (statsRepository StatsRepository) ListDungeonMistakeLeaders(ctx context.Con
 					partition by pds.dungeon_id
 					order by (pds.deaths + pds.yeets) desc, pds.yeets desc, pds.player_id
 				) as rank
-			from player_dungeon_stats pds
+			from player_dungeon_totals pds
 			where pds.season_id = $1::uuid
 				and (pds.deaths + pds.yeets) > 0
 		)
@@ -471,8 +471,15 @@ type StatUpdate struct {
 	DungeonID string
 	Deaths    int
 	Yeets     int
+	// ExpectedRevision is the ADR 002 compare-and-set token. nil keeps the legacy
+	// last-writer-wins behavior for clients that predate revision support.
+	ExpectedRevision *int
 }
 
+// SetStatsBatch stores operator-entered absolute totals (ADR 002). For each cell it
+// replaces the manual adjustment so that event-derived + legacy baseline + manual
+// equals the entered totals, then increments the cell revision. The whole batch is
+// one transaction; any stale expectedRevision rejects it without changes.
 func (statsRepository StatsRepository) SetStatsBatch(ctx context.Context, playerID string, seasonID string, updates []StatUpdate) ([]StatRow, error) {
 	if statsRepository.pool == nil {
 		return nil, ErrDatabaseNotConfigured
@@ -504,9 +511,51 @@ func (statsRepository StatsRepository) SetStatsBatch(ctx context.Context, player
 	}
 	defer transaction.Rollback(ctx)
 
+	// Lock cells in a stable order so concurrent batches cannot deadlock.
+	lockOrder := make([]StatUpdate, len(updates))
+	copy(lockOrder, updates)
+	sort.Slice(lockOrder, func(left, right int) bool {
+		return lockOrder[left].DungeonID < lockOrder[right].DungeonID
+	})
+
+	conflicts := make([]RevisionConflict, 0)
+	for _, update := range lockOrder {
+		cell := aggregateCell{PlayerID: playerID, SeasonID: seasonID, DungeonID: update.DungeonID}
+		currentRevision, err := lockAggregateCell(ctx, transaction, cell)
+		if err != nil {
+			return nil, err
+		}
+		if update.ExpectedRevision != nil && *update.ExpectedRevision != currentRevision {
+			conflicts = append(conflicts, RevisionConflict{
+				DungeonID:        update.DungeonID,
+				ExpectedRevision: *update.ExpectedRevision,
+				CurrentRevision:  currentRevision,
+			})
+		}
+	}
+	if len(conflicts) > 0 {
+		return nil, &StaleRevisionError{Conflicts: conflicts}
+	}
+
 	statRows := make([]StatRow, 0, len(updates))
 	for _, update := range updates {
-		statRow, err := upsertStatValues(ctx, transaction, playerID, seasonID, update.DungeonID, update.Deaths, update.Yeets)
+		cell := aggregateCell{PlayerID: playerID, SeasonID: seasonID, DungeonID: update.DungeonID}
+		components, err := loadCellComponents(ctx, transaction, cell)
+		if err != nil {
+			return nil, err
+		}
+
+		if err := replaceManualAdjustments(
+			ctx,
+			transaction,
+			cell,
+			update.Deaths-components.EventDeaths-components.LegacyDeaths,
+			update.Yeets-components.EventYeets-components.LegacyYeets,
+		); err != nil {
+			return nil, err
+		}
+
+		statRow, err := refreshAggregateCell(ctx, transaction, cell)
 		if err != nil {
 			return nil, err
 		}
@@ -657,20 +706,4 @@ func (statsRepository StatsRepository) ensureStatReferencesExist(ctx context.Con
 	}
 
 	return nil
-}
-
-func upsertStatValues(ctx context.Context, transaction pgx.Tx, playerID string, seasonID string, dungeonID string, deaths int, yeets int) (StatRow, error) {
-	var statRow StatRow
-	if err := transaction.QueryRow(ctx, upsertStatsQuery, playerID, seasonID, dungeonID, deaths, yeets).Scan(
-		&statRow.PlayerID,
-		&statRow.SeasonID,
-		&statRow.DungeonID,
-		&statRow.Deaths,
-		&statRow.Yeets,
-		&statRow.TotalMistakes,
-	); err != nil {
-		return StatRow{}, fmt.Errorf("upsert stat values: %w", err)
-	}
-
-	return statRow, nil
 }
