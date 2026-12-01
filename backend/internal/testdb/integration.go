@@ -101,12 +101,14 @@ func (client *Client) ResetAndVerify(ctx context.Context) error {
 // EnsureIsolationSeasonFixtures upserts the auxiliary season used by integration tests.
 func (client *Client) EnsureIsolationSeasonFixtures(ctx context.Context) error {
 	_, err := client.pool.Exec(ctx, `
-		insert into seasons (id, name, expansion, is_current)
-		values ($1::uuid, 'E2E Isolation Season', 'Test', false)
+		insert into seasons (id, name, expansion, is_current, starts_at, ends_at)
+		values ($1::uuid, 'E2E Isolation Season', 'Test', false, null, null)
 		on conflict (id) do update set
 			name = excluded.name,
 			expansion = excluded.expansion,
-			is_current = excluded.is_current
+			is_current = excluded.is_current,
+			starts_at = excluded.starts_at,
+			ends_at = excluded.ends_at
 	`, IsolationSeasonID)
 	if err != nil {
 		return fmt.Errorf("ensure isolation season: %w", err)
@@ -122,16 +124,35 @@ func (client *Client) EnsureIsolationSeasonFixtures(ctx context.Context) error {
 		return fmt.Errorf("ensure isolation season dungeon link: %w", err)
 	}
 
+	// Legacy baseline 7/4 (ADR 002); the displayed totals derive from it.
 	_, err = client.pool.Exec(ctx, `
-		insert into player_dungeon_stats (player_id, season_id, dungeon_id, deaths, yeets)
-		values ($1::uuid, $2::uuid, $3::uuid, 7, 4)
-		on conflict (player_id, season_id, dungeon_id) do update set
-			deaths = excluded.deaths,
-			yeets = excluded.yeets,
+		insert into stat_adjustments (player_id, season_id, dungeon_id, category, reason, amount)
+		values
+			($1::uuid, $2::uuid, $3::uuid, 'death', 'legacy_import', 7),
+			($1::uuid, $2::uuid, $3::uuid, 'yeet', 'legacy_import', 4)
+		on conflict (player_id, season_id, dungeon_id, category, reason) do update set
+			amount = excluded.amount,
 			updated_at = now()
 	`, PlayerMartinID, IsolationSeasonID, DungeonAlphaID)
 	if err != nil {
-		return fmt.Errorf("ensure isolation season stats: %w", err)
+		return fmt.Errorf("ensure isolation season baseline: %w", err)
+	}
+
+	_, err = client.pool.Exec(ctx, `
+		delete from stat_adjustments
+		where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid
+			and reason = 'manual'
+	`, PlayerMartinID, IsolationSeasonID, DungeonAlphaID)
+	if err != nil {
+		return fmt.Errorf("ensure isolation season adjustments: %w", err)
+	}
+
+	_, err = client.pool.Exec(ctx, `
+		delete from player_dungeon_stats
+		where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid
+	`, PlayerMartinID, IsolationSeasonID, DungeonAlphaID)
+	if err != nil {
+		return fmt.Errorf("ensure isolation season revision: %w", err)
 	}
 
 	return nil

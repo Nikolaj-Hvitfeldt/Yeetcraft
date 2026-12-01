@@ -5,6 +5,10 @@ const (
 	SeasonID   = "eeee0001-0000-4000-8000-000000000001"
 	SeasonName = "E2E Test Season"
 
+	// Seeded season bounds [SeasonStartsAt, SeasonEndsAt) for ingest season resolution.
+	SeasonStartsAt = "2025-01-01T00:00:00Z"
+	SeasonEndsAt   = "2026-01-01T00:00:00Z"
+
 	PlayerSebID      = "eeee0002-0000-4000-8000-000000000001"
 	PlayerMartinID   = "eeee0002-0000-4000-8000-000000000002"
 	PlayerNiklasID   = "eeee0002-0000-4000-8000-000000000003"
@@ -14,13 +18,36 @@ const (
 	PlayerNiklasName = "Niklas"
 	PlayerNikoName   = "Niko"
 
-	DungeonAlphaID   = "eeee0003-0000-4000-8000-000000000001"
-	DungeonBetaID    = "eeee0003-0000-4000-8000-000000000002"
-	DungeonAlphaName = "Test Dungeon Alpha"
-	DungeonBetaName  = "Test Dungeon Beta"
+	DungeonAlphaID             = "eeee0003-0000-4000-8000-000000000001"
+	DungeonBetaID              = "eeee0003-0000-4000-8000-000000000002"
+	DungeonAlphaName           = "Test Dungeon Alpha"
+	DungeonBetaName            = "Test Dungeon Beta"
+	DungeonAlphaChallengeMapID = 9001
+	DungeonBetaChallengeMapID  = 9002
 )
 
-// StatBaseline is one seeded player_dungeon_stats row at the known baseline.
+// SeededCharacter is one deterministic characters row in testdb seed data.
+type SeededCharacter struct {
+	ID           string
+	PlayerID     string
+	Name         string
+	ClassKey     string
+	DisplayOrder int
+	GUID         string
+}
+
+// SeededCharacters is the authoritative character fixture for verify.
+var SeededCharacters = []SeededCharacter{
+	{ID: "eeee0004-0000-4000-8000-000000000001", PlayerID: PlayerSebID, Name: "MostDope", ClassKey: "warlock", DisplayOrder: 0, GUID: "Player-9999-00000001"},
+	{ID: "eeee0004-0000-4000-8000-000000000002", PlayerID: PlayerSebID, Name: "Nudelkriger", ClassKey: "priest", DisplayOrder: 1, GUID: "Player-9999-00000002"},
+	{ID: "eeee0004-0000-4000-8000-000000000003", PlayerID: PlayerMartinID, Name: "Zorker", ClassKey: "priest", DisplayOrder: 0, GUID: "Player-9999-00000003"},
+	{ID: "eeee0004-0000-4000-8000-000000000004", PlayerID: PlayerMartinID, Name: "Rauw", ClassKey: "shaman", DisplayOrder: 1, GUID: "Player-9999-00000004"},
+	{ID: "eeee0004-0000-4000-8000-000000000005", PlayerID: PlayerNiklasID, Name: "Ungeork", ClassKey: "hunter", DisplayOrder: 0, GUID: "Player-9999-00000005"},
+	{ID: "eeee0004-0000-4000-8000-000000000006", PlayerID: PlayerNikoID, Name: "Freecry", ClassKey: "demonhunter", DisplayOrder: 0, GUID: "Player-9999-00000006"},
+	{ID: "eeee0004-0000-4000-8000-000000000007", PlayerID: PlayerNikoID, Name: "LouiLoui", ClassKey: "evoker", DisplayOrder: 1, GUID: "Player-9999-00000007"},
+}
+
+// StatBaseline is one seeded cell at the known baseline (legacy_import ledger rows).
 type StatBaseline struct {
 	PlayerID  string
 	DungeonID string
@@ -51,9 +78,10 @@ var seededPlayers = []struct {
 }
 
 var seededDungeons = []struct {
-	ID   string
-	Name string
+	ID             string
+	Name           string
+	ChallengeMapID int
 }{
-	{DungeonAlphaID, DungeonAlphaName},
-	{DungeonBetaID, DungeonBetaName},
+	{DungeonAlphaID, DungeonAlphaName, DungeonAlphaChallengeMapID},
+	{DungeonBetaID, DungeonBetaName, DungeonBetaChallengeMapID},
 }

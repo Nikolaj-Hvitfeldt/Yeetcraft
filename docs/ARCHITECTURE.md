@@ -19,8 +19,9 @@ flowchart TB
 ```text
 cmd/server          HTTP entrypoint
 internal/handler    Request validation, JSON mapping
-internal/middleware CORS, recover, API key
-internal/repository SQL (pgx), season/leader logic
+internal/middleware CORS, recover, API key, companion key + rate limit
+internal/repository SQL (pgx), season/leader logic, ingest, ledger, corrections
+internal/companion  Companion v1 wire parsing, schema + semantic checks, IDs
 internal/slug       Display-name slug helpers (mirrored on FE)
 db/schema.sql       Source of truth for tables
 ```
@@ -31,28 +32,87 @@ Handlers depend on a `StatsRepository` interface so unit tests can use fakes wit
 
 | Table | Role |
 | ----- | ---- |
-| `seasons` | Named seasons; partial unique index enforces one `is_current` |
+| `seasons` | Named seasons; optional non-overlapping `starts_at`/`ends_at`; partial unique index enforces one `is_current` (`is_current` is never ingest authority) |
 | `players` | Display names (+ optional `avatar_url`) |
-| `dungeons` | Canonical dungeon list |
+| `characters` | Server-owned WoW character metadata per player |
+| `dungeons` | Canonical dungeon list; nullable unique `challenge_map_id` |
 | `season_dungeons` | Which dungeons belong to a season (+ order) |
-| `player_dungeon_stats` | Deaths/yeets per player×season×dungeon |
+| `player_dungeon_stats` | Aggregate cell revision per player×season×dungeon (ADR 002). Stores no totals since migration 005; a cell without a row has revision 0 |
+| `stat_adjustments` | Ledger: immutable `legacy_import` baseline and one replaceable `manual` row per cell × category |
+| `player_dungeon_totals` (view) | Displayed totals = accepted events by category + baseline + manual. Public reads use this |
+| `companion_ingest_batches` | One row per `batchId`: body fingerprint, outcome counts, ordered results for replay |
+| `companion_runs` | Immutable Mythic+ run context keyed by `client_run_id` |
+| `death_events` | Canonical accepted deaths: `client_event_id`, fingerprint, character/player, season, dungeon, website-owned `category`, event `revision` |
+| `death_event_causes` | Up to three ranked causes per event (no names, realms, or player GUIDs) |
+| `companion_review_items` | Quarantine for `needs_review` events; never aggregated |
+| `death_event_corrections` | Append-only correction audit, also the correction idempotency store |
 
-Stats rows FK into `season_dungeons`, so you cannot record stats for a dungeon outside that season. Full DDL: [`backend/db/schema.sql`](../backend/db/schema.sql).
+Stats rows FK into `season_dungeons`, so you cannot record stats for a dungeon outside that season. Canonical `death_events` and their correction audit deliberately do **not** cascade: deleting a player, season, or season dungeon link that has ingested history fails instead of erasing it. Full DDL: [`backend/db/schema.sql`](../backend/db/schema.sql).
 
-Security helpers and RPCs live in [`backend/db/migrations/002_functions_and_security.sql`](../backend/db/migrations/002_functions_and_security.sql). App writes use repository upserts, not PostgREST.
+Security helpers and RPCs live in [`backend/db/migrations/002_functions_and_security.sql`](../backend/db/migrations/002_functions_and_security.sql). App writes go through repository transactions, not PostgREST. Migration 005 drops 002's `increment_player_dungeon_stats`, which wrote the old totals columns.
+
+## Derived aggregates (ADR 002)
+
+```text
+displayed deaths = count(death_events where category = 'death')
+                 + legacy_import death baseline + manual death adjustment
+displayed yeets  = count(death_events where category = 'yeet')
+                 + legacy_import yeet baseline  + manual yeet adjustment
+ignored events count toward neither
+```
+
+- `player_dungeon_totals` (view) computes this live; every public aggregate read
+  uses it, so JSON shapes are unchanged and cannot drift from the ledger.
+- `player_dungeon_stats` stores only the cell `revision`. Every write path
+  (PATCH, ingest, correction) bumps it in the same transaction and refuses the
+  change (`negative_aggregate`) if the derived totals would go below zero.
+- A deferred constraint trigger (`enforce_non_negative_cell_totals`) on
+  `stat_adjustments` and `death_events` is the database backstop: any
+  transaction, including manual SQL, that leaves a cell with negative derived
+  totals fails at commit with 23514.
+  Totals exist in exactly one place, so nothing can drift.
+- Migration 005 imports every existing `player_dungeon_stats` row as an
+  immutable `legacy_import` baseline, checks that every cell's derived total
+  equals its old absolute value (and aborts otherwise), then **drops**
+  `player_dungeon_stats.deaths/yeets`. No runs or timestamps are fabricated.
+  Take a backup and apply it as one transaction. Integration tests apply the
+  frozen pre-005 schema plus the real 005 file in a scratch schema (happy path
+  and a failing parity guard), and run the pre-Phase-3 read SQL over the old
+  absolutes to compare with the new reads.
+
+## Companion ingest
+
+```mermaid
+flowchart LR
+  companion[Companion app] -->|POST /api/companion/v1/deaths/batch COMPANION_API_KEY| auth[Companion auth]
+  auth --> rl[Rate limit]
+  rl --> handler[companion_ingest handler: transport + envelope checks]
+  handler --> repo[IngestRepository: one transaction]
+  repo --> events[(death_events)]
+  repo --> review[(companion_review_items)]
+  repo --> cells[(player_dungeon_stats revision)]
+```
+
+`internal/companion` validates the wire format (mirroring the v1 JSON Schema)
+and recomputes `clientRunId`/`clientEventId`. The repository claims the
+`batchId`, takes advisory locks per `clientEventId`, resolves GUID → character,
+`challengeMapId` → dungeon, and run start → season, then writes accepted
+events, quarantine rows, and refreshed aggregate cells in one transaction.
+Behavior and error codes: [API.md](./API.md#companion-ingest).
 
 ## Auth model
 
 - **Reads:** public
-- **Writes:** shared secret (`API_KEY`) on `PATCH /api/stats/batch` only
-- **Fail-closed:** missing `API_KEY` → 503
+- **Browser writes:** shared secret (`API_KEY`) on `PATCH /api/stats/batch` and `POST /api/death-events/{eventId}/corrections`
+- **Companion ingest:** separate `COMPANION_API_KEY` on `POST /api/companion/v1/deaths/batch` only, behind a route rate limit. The keys are not interchangeable
+- **Fail-closed:** missing `API_KEY` → 503 on browser writes; missing `COMPANION_API_KEY` → 503 `companion_api_unconfigured` on ingest only
 - **Frontend unlock:** `?token=` → `localStorage` → `X-API-Key` header
 
 Details: [API.md](./API.md).
 
 ## Season resolution
 
-Empty `seasonId` query params resolve to the current season. Crowns (King of Yeets / King of Deaths / Top Player) are computed in Go (`ComputeSeasonLeaders`) and covered by unit tests.
+Empty `seasonId` query params resolve to the current season (`is_current`). Optional `starts_at` / `ends_at` bounds are non-overlapping when both are set (`[)` ranges). Companion ingest resolves a run's season only from these bounds (plus the `seasonId` hint and `season_dungeons` membership as corroboration), never from `is_current`; a season without bounds never receives ingested events. Website reads do not use the bounds. Crowns (King of Yeets / King of Deaths / Top Player) are computed in Go (`ComputeSeasonLeaders`) and covered by unit tests.
 
 Switching the current season is a DB ops concern today (`set_current_season` SQL function) — there is no public admin HTTP endpoint.
 
@@ -81,14 +141,22 @@ sequenceDiagram
 
 See [OFFLINE.md](./OFFLINE.md) for service worker, query persistence, and connection UX.
 
-## Planned character and event evolution
+## Character metadata and planned event evolution
 
-Characters are currently frontend-only presentation metadata; statistics remain
-owned by players. The implementation brief for moving character metadata into
-PostgreSQL and preparing future encounter-derived **Nemesis Boss** insights is
-[`CHARACTERS_AND_BOSS_NEMESIS.md`](./CHARACTERS_AND_BOSS_NEMESIS.md).
+Characters are **server-owned presentation metadata**. Public `GET /api/players`
+returns ordered characters (never GUIDs). Profile tags use that roster;
+`classKey` maps to existing `wowClass`. Statistics remain owned by players at
+season × dungeon granularity — there are no per-character stats.
 
-That work is additive. It must preserve current player-level aggregates and
-must not imply that companion ingest, death events, or boss statistics already
-exist. Phase 3 ingest file paths (not implemented):
-[`contracts/companion/v1/IMPLEMENTATION_MAP.md`](../contracts/companion/v1/IMPLEMENTATION_MAP.md).
+The frontend still uses `PLAYERS_BY_KEY` for **roles and avatar keys**. Hardcoded
+character lists are a **temporary fallback** only when the roster query has no
+persisted cache (offline first visit or a failed fetch). Guest/unknown players
+keep a synthetic `{ name: displayName }` tag.
+
+Companion ingest, canonical death events, website corrections, and the
+adjustment ledger are implemented in the backend (Phase 3; see
+[`contracts/companion/v1/IMPLEMENTATION_MAP.md`](../contracts/companion/v1/IMPLEMENTATION_MAP.md)).
+Companion writes should stay disabled in production (no `COMPANION_API_KEY`)
+until the frontend sends `expectedRevision`. There is no website UI for the
+review queue or corrections yet, and **Nemesis Boss** statistics are not
+implemented; see [`CHARACTERS_AND_BOSS_NEMESIS.md`](./CHARACTERS_AND_BOSS_NEMESIS.md).

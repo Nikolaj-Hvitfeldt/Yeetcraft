@@ -5,10 +5,10 @@ preparing for a future **Nemesis Boss** insight.
 
 | Field | Value |
 | --- | --- |
-| Status | Characters: ready for implementation planning; Nemesis Boss: data-contract preparation only |
+| Status | Characters: public roster + profile tags from API; Nemesis Boss: data-contract preparation only |
 | Primary repository | `Yeetcraft` |
 | Related repository | `yeetcraft-companion` (separate product and Git history) |
-| Last updated | 2026-08-24 (character-slice snapshot); companion **contract** status noted 2026-09-18 |
+| Last updated | 2026-09-19 (character slice WP1–WP3); companion **contract** status noted 2026-09-18 |
 
 ## Start here in a new session
 
@@ -47,24 +47,38 @@ attribution.
 
 ### Database and API
 
-- `backend/db/schema.sql` contains `players`, `seasons`, `dungeons`,
-  `season_dungeons`, and `player_dungeon_stats`.
-- There is no `characters`, `encounters`, `runs`, or `death_events` table.
-- Statistics are stored at player × season × dungeon granularity.
-- `PATCH /api/stats/batch` writes absolute aggregate values.
-- Reads are public; writes require the existing API key middleware.
-- There is no companion ingest **route** yet. A canonical draft contract now
-  exists at [`contracts/companion/v1/`](../contracts/companion/v1/README.md)
-  (**reviewed, not implemented**). Character-slice `characters.guid` remains a
-  blocker before that route can be built.
+- `backend/db/schema.sql` contains `players`, `characters`, `seasons`,
+  `dungeons`, `season_dungeons`, `player_dungeon_stats`, and (Phase 3) the
+  companion ingest and ledger tables: `companion_runs`, `death_events`,
+  `death_event_causes`, `companion_review_items`, `death_event_corrections`,
+  `stat_adjustments`, `companion_ingest_batches`.
+- There is no `encounters` table; `death_events.encounter_id` stores the raw
+  journal encounter ID only.
+- Displayed statistics are still player × season × dungeon. They are derived
+  from accepted death events plus a legacy baseline and a manual adjustment
+  ([ADR 002](./adr/002-revision-protected-adjustment-ledger.md)).
+- `PATCH /api/stats/batch` accepts absolute values and replaces the manual
+  adjustment; optional `expectedRevision` protects against stale writes.
+- Reads are public; browser writes require the existing API key middleware.
+- Public `GET /api/players` returns the player roster with characters and
+  **never** includes character `guid` values.
+- Companion ingest is implemented at `POST /api/companion/v1/deaths/batch`
+  ([`contracts/companion/v1/`](../contracts/companion/v1/README.md)) behind a
+  separate `COMPANION_API_KEY`; keep it disabled in production until the
+  frontend sends `expectedRevision`.
 
 ### Frontend
 
-- Character names/classes are hardcoded in
-  `frontend/src/data/player-characters.ts`.
-- Roles are also hardcoded there at the player level.
+- Profile character tags load from `GET /api/players` (`usePlayerRoster`).
+  `classKey` maps to existing `wowClass`. Roster queries persist under the
+  `players` / `player-roster` roots.
+- Roles and avatar keys remain in `frontend/src/data/player-characters.ts`
+  (`PLAYERS_BY_KEY`). Leaderboard rows stay **roles-only**; this slice does
+  not add leaderboard CharacterTags.
+- Hardcoded character lists are a **temporary fallback** when the roster
+  cache is empty. Unknown/guest players keep a synthetic `{ name: displayName }`
+  tag from `getPlayerProfile`.
 - Character tags are cosmetic; no per-character statistics exist.
-- Player API schemas in `frontend/src/api/schemas.ts` contain no character data.
 - The current `NemesisCard` means **Nemesis Dungeon**, calculated client-side
   from dungeon aggregate mistakes.
 

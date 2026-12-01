@@ -109,11 +109,13 @@ func (client *Client) Reset(ctx context.Context) error {
 func (client *Client) Verify(ctx context.Context) error {
 	var seasonName string
 	var isCurrent bool
+	var startsAt *time.Time
+	var endsAt *time.Time
 	err := client.pool.QueryRow(ctx, `
-		select name, is_current
+		select name, is_current, starts_at, ends_at
 		from seasons
 		where id = $1::uuid
-	`, SeasonID).Scan(&seasonName, &isCurrent)
+	`, SeasonID).Scan(&seasonName, &isCurrent, &startsAt, &endsAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("verify season: seeded season %s is missing", SeasonID)
@@ -127,6 +129,18 @@ func (client *Client) Verify(ctx context.Context) error {
 
 	if !isCurrent {
 		return fmt.Errorf("verify season: expected seeded season to be current")
+	}
+
+	expectedStartsAt, _ := time.Parse(time.RFC3339, SeasonStartsAt)
+	expectedEndsAt, _ := time.Parse(time.RFC3339, SeasonEndsAt)
+	if startsAt == nil || endsAt == nil || !startsAt.Equal(expectedStartsAt) || !endsAt.Equal(expectedEndsAt) {
+		return fmt.Errorf(
+			"verify season: expected bounds [%s, %s), got starts_at=%v ends_at=%v",
+			SeasonStartsAt,
+			SeasonEndsAt,
+			startsAt,
+			endsAt,
+		)
 	}
 
 	for _, player := range seededPlayers {
@@ -153,13 +167,18 @@ func (client *Client) Verify(ctx context.Context) error {
 		}
 	}
 
+	if err := client.verifyCharacters(ctx); err != nil {
+		return err
+	}
+
 	for _, dungeon := range seededDungeons {
 		var dungeonName string
+		var challengeMapID int
 		err := client.pool.QueryRow(ctx, `
-			select name
+			select name, challenge_map_id
 			from dungeons
 			where id = $1::uuid
-		`, dungeon.ID).Scan(&dungeonName)
+		`, dungeon.ID).Scan(&dungeonName, &challengeMapID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("verify dungeons: seeded dungeon %s (%s) is missing", dungeon.ID, dungeon.Name)
@@ -173,6 +192,15 @@ func (client *Client) Verify(ctx context.Context) error {
 				dungeon.Name,
 				dungeon.ID,
 				dungeonName,
+			)
+		}
+
+		if challengeMapID != dungeon.ChallengeMapID {
+			return fmt.Errorf(
+				"verify dungeons: expected challenge_map_id %d for %s, got %d",
+				dungeon.ChallengeMapID,
+				dungeon.ID,
+				challengeMapID,
 			)
 		}
 	}
@@ -193,24 +221,26 @@ func (client *Client) Verify(ctx context.Context) error {
 		}
 	}
 
+	if err := client.verifyLedger(ctx); err != nil {
+		return err
+	}
+
 	for _, baseline := range BaselineStats {
 		var deaths int
 		var yeets int
+		var revision int
+		// Displayed totals come from the derived view; a cell without a revision row
+		// has revision 0.
 		err := client.pool.QueryRow(ctx, `
-			select deaths, yeets
-			from player_dungeon_stats
-			where player_id = $1::uuid
-				and season_id = $2::uuid
-				and dungeon_id = $3::uuid
-		`, baseline.PlayerID, SeasonID, baseline.DungeonID).Scan(&deaths, &yeets)
+			select
+				coalesce((select deaths from player_dungeon_totals
+					where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid), 0),
+				coalesce((select yeets from player_dungeon_totals
+					where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid), 0),
+				coalesce((select revision from player_dungeon_stats
+					where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid), 0)
+		`, baseline.PlayerID, SeasonID, baseline.DungeonID).Scan(&deaths, &yeets, &revision)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf(
-					"verify stats: missing baseline row player=%s dungeon=%s",
-					baseline.PlayerID,
-					baseline.DungeonID,
-				)
-			}
 			return fmt.Errorf("verify stats: %w", err)
 		}
 
@@ -224,6 +254,211 @@ func (client *Client) Verify(ctx context.Context) error {
 				deaths,
 				yeets,
 			)
+		}
+
+		if revision != 0 {
+			return fmt.Errorf(
+				"verify stats: player=%s dungeon=%s expected revision 0, got %d",
+				baseline.PlayerID,
+				baseline.DungeonID,
+				revision,
+			)
+		}
+	}
+
+	return nil
+}
+
+// verifyLedger checks the ADR 002 ledger: seeded legacy baseline rows, no manual
+// adjustments or events in the seeded season.
+func (client *Client) verifyLedger(ctx context.Context) error {
+	for _, baseline := range BaselineStats {
+		for category, expected := range map[string]int{"death": baseline.Deaths, "yeet": baseline.Yeets} {
+			var amount int
+			err := client.pool.QueryRow(ctx, `
+				select amount
+				from stat_adjustments
+				where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid
+					and category = $4 and reason = 'legacy_import'
+			`, baseline.PlayerID, SeasonID, baseline.DungeonID, category).Scan(&amount)
+			if err != nil {
+				return fmt.Errorf(
+					"verify ledger: legacy %s row player=%s dungeon=%s: %w",
+					category,
+					baseline.PlayerID,
+					baseline.DungeonID,
+					err,
+				)
+			}
+			if amount != expected {
+				return fmt.Errorf(
+					"verify ledger: legacy %s player=%s dungeon=%s expected %d, got %d",
+					category,
+					baseline.PlayerID,
+					baseline.DungeonID,
+					expected,
+					amount,
+				)
+			}
+		}
+	}
+
+	var manualRows int
+	var seasonEvents int
+	err := client.pool.QueryRow(ctx, `
+		select
+			(select count(*) from stat_adjustments where season_id = $1::uuid and reason = 'manual')::int,
+			(select count(*) from death_events where season_id = $1::uuid)::int
+	`, SeasonID).Scan(&manualRows, &seasonEvents)
+	if err != nil {
+		return fmt.Errorf("verify ledger: %w", err)
+	}
+
+	if manualRows != 0 || seasonEvents != 0 {
+		return fmt.Errorf("verify ledger: expected no manual adjustments or events, got %d manual and %d events", manualRows, seasonEvents)
+	}
+
+	return nil
+}
+
+func (client *Client) verifyCharacters(ctx context.Context) error {
+	var totalCount int
+	err := client.pool.QueryRow(ctx, `select count(*) from characters`).Scan(&totalCount)
+	if err != nil {
+		return fmt.Errorf("verify characters: %w", err)
+	}
+
+	if totalCount != len(SeededCharacters) {
+		return fmt.Errorf(
+			"verify characters: expected %d rows, got %d",
+			len(SeededCharacters),
+			totalCount,
+		)
+	}
+
+	for _, character := range SeededCharacters {
+		var playerID string
+		var name string
+		var classKey *string
+		var displayOrder int
+		var active bool
+		var guid *string
+		err := client.pool.QueryRow(ctx, `
+			select player_id, name, class_key, display_order, active, guid
+			from characters
+			where id = $1::uuid
+		`, character.ID).Scan(&playerID, &name, &classKey, &displayOrder, &active, &guid)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf(
+					"verify characters: seeded character %s (%s) is missing",
+					character.ID,
+					character.Name,
+				)
+			}
+			return fmt.Errorf("verify characters: %w", err)
+		}
+
+		if playerID != character.PlayerID {
+			return fmt.Errorf(
+				"verify characters: expected player %s for %s, got %s",
+				character.PlayerID,
+				character.Name,
+				playerID,
+			)
+		}
+
+		if name != character.Name {
+			return fmt.Errorf(
+				"verify characters: expected name %q for %s, got %q",
+				character.Name,
+				character.ID,
+				name,
+			)
+		}
+
+		if classKey == nil || *classKey != character.ClassKey {
+			actualClassKey := ""
+			if classKey != nil {
+				actualClassKey = *classKey
+			}
+			return fmt.Errorf(
+				"verify characters: expected class_key %q for %s, got %q",
+				character.ClassKey,
+				character.Name,
+				actualClassKey,
+			)
+		}
+
+		if displayOrder != character.DisplayOrder {
+			return fmt.Errorf(
+				"verify characters: expected display_order %d for %s, got %d",
+				character.DisplayOrder,
+				character.Name,
+				displayOrder,
+			)
+		}
+
+		if !active {
+			return fmt.Errorf("verify characters: expected %s to be active", character.Name)
+		}
+
+		if guid == nil || *guid != character.GUID {
+			return fmt.Errorf("verify characters: expected guid %q for %s, got %v", character.GUID, character.Name, guid)
+		}
+	}
+
+	for _, player := range seededPlayers {
+		rows, err := client.pool.Query(ctx, `
+			select name
+			from characters
+			where player_id = $1::uuid
+			order by display_order, name
+		`, player.ID)
+		if err != nil {
+			return fmt.Errorf("verify character order: %w", err)
+		}
+
+		var actualNames []string
+		for rows.Next() {
+			var characterName string
+			if err := rows.Scan(&characterName); err != nil {
+				rows.Close()
+				return fmt.Errorf("verify character order: %w", err)
+			}
+			actualNames = append(actualNames, characterName)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("verify character order: %w", err)
+		}
+		rows.Close()
+
+		var expectedNames []string
+		for _, character := range SeededCharacters {
+			if character.PlayerID == player.ID {
+				expectedNames = append(expectedNames, character.Name)
+			}
+		}
+
+		if len(actualNames) != len(expectedNames) {
+			return fmt.Errorf(
+				"verify character order: player %s expected %d characters, got %d",
+				player.DisplayName,
+				len(expectedNames),
+				len(actualNames),
+			)
+		}
+
+		for index, expectedName := range expectedNames {
+			if actualNames[index] != expectedName {
+				return fmt.Errorf(
+					"verify character order: player %s position %d expected %q, got %q",
+					player.DisplayName,
+					index,
+					expectedName,
+					actualNames[index],
+				)
+			}
 		}
 	}
 
@@ -269,20 +504,28 @@ func (client *Client) executeSQLFile(ctx context.Context, filePath string) error
 	return nil
 }
 
+// splitSQLStatements splits on lines ending in ";" outside $$-quoted bodies, so
+// plpgsql functions and DO blocks stay one statement. Comment-only lines outside
+// bodies are dropped.
 func splitSQLStatements(sqlText string) []string {
 	var statements []string
 	var current strings.Builder
+	inDollarQuote := false
 
 	for _, line := range strings.Split(sqlText, "\n") {
 		trimmedLine := strings.TrimSpace(line)
-		if trimmedLine == "" || strings.HasPrefix(trimmedLine, "--") {
+		if !inDollarQuote && (trimmedLine == "" || strings.HasPrefix(trimmedLine, "--")) {
 			continue
 		}
 
 		current.WriteString(line)
 		current.WriteByte('\n')
 
-		if strings.HasSuffix(strings.TrimSpace(line), ";") {
+		if strings.Count(line, "$$")%2 == 1 {
+			inDollarQuote = !inDollarQuote
+		}
+
+		if !inDollarQuote && strings.HasSuffix(trimmedLine, ";") {
 			statement := strings.TrimSpace(current.String())
 			if statement != "" {
 				statements = append(statements, statement)
