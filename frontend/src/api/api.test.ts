@@ -3,6 +3,7 @@ import { fetchPlayerRoster, fetchSeasons, fetchSetStatsBatch } from './api'
 import {
   ApiError,
   getUserFacingErrorMessage,
+  isAppliedWriteWithUnreadableResponse,
   isRetryableError,
   isStaleRevisionError,
   STALE_REVISION_MESSAGE,
@@ -153,5 +154,68 @@ describe('PATCH /api/stats/batch revision handling', () => {
     expect((error as ApiError).kind).toBe('conflict')
     expect(isStaleRevisionError(error)).toBe(false)
     expect(isRetryableError(error)).toBe(false)
+  })
+})
+
+describe('unreadable 2xx responses', () => {
+  const request = {
+    playerId: 'p1',
+    seasonId: 's1',
+    stats: [{ dungeonId: 'd1', deaths: 3, yeets: 1, expectedRevision: 4 }],
+  }
+
+  beforeEach(() => {
+    vi.mocked(fetchWithTimeout).mockReset()
+  })
+
+  it('reports a non-JSON body as unreadable data, not an expired link', async () => {
+    vi.mocked(fetchWithTimeout).mockResolvedValueOnce(
+      new Response('<!doctype html><html></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    )
+
+    const error = await fetchSeasons().catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect((error as ApiError).kind).toBe('validation')
+    expect((error as ApiError).message).toContain('Invalid JSON from /api/seasons')
+    expect(getUserFacingErrorMessage(error)).not.toContain('access link')
+    expect(isAppliedWriteWithUnreadableResponse(error)).toBe(false)
+  })
+
+  it('does not count a non-JSON write response as applied', async () => {
+    vi.mocked(fetchWithTimeout).mockResolvedValueOnce(
+      new Response('<!doctype html>', { status: 200 }),
+    )
+
+    const error = await fetchSetStatsBatch(request).catch((caught: unknown) => caught)
+
+    expect((error as ApiError).kind).toBe('validation')
+    expect(isAppliedWriteWithUnreadableResponse(error)).toBe(false)
+  })
+
+  it('marks a 2xx write whose JSON fails the schema as applied', async () => {
+    vi.mocked(fetchWithTimeout).mockResolvedValueOnce(
+      new Response(JSON.stringify({ stats: [{ playerId: 42 }] }), { status: 200 }),
+    )
+
+    const error = await fetchSetStatsBatch(request).catch((caught: unknown) => caught)
+
+    expect((error as ApiError).kind).toBe('validation')
+    expect((error as ApiError).status).toBe(200)
+    expect(isAppliedWriteWithUnreadableResponse(error)).toBe(true)
+  })
+
+  it('does not mark a public read schema mismatch as an applied write', async () => {
+    vi.mocked(fetchWithTimeout).mockResolvedValueOnce(
+      new Response(JSON.stringify({ seasons: 'nope' }), { status: 200 }),
+    )
+
+    const error = await fetchSeasons().catch((caught: unknown) => caught)
+
+    expect((error as ApiError).kind).toBe('validation')
+    expect(isAppliedWriteWithUnreadableResponse(error)).toBe(false)
   })
 })

@@ -3,8 +3,10 @@ import {
   ApiError,
   getApiErrorKind,
   getUserFacingErrorMessage,
+  isAppliedWriteWithUnreadableResponse,
   isNotFoundApiError,
   isRetryableError,
+  RESPONSE_SCHEMA_MISMATCH_CODE,
 } from './api-error'
 
 describe('ApiError classification', () => {
@@ -102,5 +104,50 @@ describe('stable error codes', () => {
   it('falls back to the kind message for unknown codes', () => {
     const error = new ApiError('validation', 'API error: 422', { status: 422, code: 'whatever' })
     expect(getUserFacingErrorMessage(error)).toMatch(/unexpected data/)
+  })
+})
+
+describe('legacy error classification (non-ApiError)', () => {
+  it('treats a JSON parse error as unreadable data, not auth', () => {
+    const parseError = new SyntaxError(`Unexpected token '<', "<!doctype "... is not valid JSON`)
+    expect(getApiErrorKind(parseError)).toBe('validation')
+    expect(getApiErrorKind(new Error("Unexpected token '<' in JSON at position 0"))).not.toBe(
+      'auth',
+    )
+    expect(isRetryableError(parseError)).toBe(false)
+  })
+
+  it('still treats messages about a bad token as auth', () => {
+    expect(getApiErrorKind(new Error('Invalid token'))).toBe('auth')
+    expect(getApiErrorKind(new Error('token expired'))).toBe('auth')
+  })
+})
+
+describe('isAppliedWriteWithUnreadableResponse', () => {
+  it('is true only for a 2xx response schema mismatch', () => {
+    expect(
+      isAppliedWriteWithUnreadableResponse(
+        new ApiError('validation', 'Invalid response', {
+          status: 200,
+          code: RESPONSE_SCHEMA_MISMATCH_CODE,
+        }),
+      ),
+    ).toBe(true)
+    expect(
+      isAppliedWriteWithUnreadableResponse(new ApiError('validation', 'Invalid response')),
+    ).toBe(false)
+    expect(
+      isAppliedWriteWithUnreadableResponse(
+        new ApiError('validation', 'Invalid JSON from /api/stats/batch', { status: 200 }),
+      ),
+    ).toBe(false)
+    expect(
+      isAppliedWriteWithUnreadableResponse(
+        new ApiError('validation', 'Bad request', {
+          status: 400,
+          code: RESPONSE_SCHEMA_MISMATCH_CODE,
+        }),
+      ),
+    ).toBe(false)
   })
 })

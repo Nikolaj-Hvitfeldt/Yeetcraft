@@ -29,12 +29,6 @@ vi.mock('../../api/api', () => ({
   fetchSetStatsBatch: (...args: unknown[]) => fetchSetStatsBatch(...args),
 }))
 
-vi.mock('idb-keyval', () => ({
-  get: vi.fn(async () => undefined),
-  set: vi.fn(async () => undefined),
-  del: vi.fn(async () => undefined),
-}))
-
 vi.mock('../../utils/token', () => ({
   getAccessToken: vi.fn(() => 'test-token'),
 }))
@@ -201,11 +195,7 @@ describe('stale_revision outbox handling', () => {
 
     async function startSync() {
       const promise = syncOutbox(queryClient)
-      for (let tick = 0; tick < 50; tick += 1) {
-        if (findSetPlayerStatsWrite('p1', 's1')?.status === 'syncing') break
-        await Promise.resolve()
-      }
-      expect(findSetPlayerStatsWrite('p1', 's1')?.status).toBe('syncing')
+      await vi.waitFor(() => expect(findSetPlayerStatsWrite('p1', 's1')?.status).toBe('syncing'))
       // Fake timers freeze Date, so every mid-flight change below lands in the
       // same millisecond as the send. Change detection must still see it.
       return { promise }
@@ -406,26 +396,23 @@ describe('stale_revision outbox handling', () => {
 
     it('syncs and removes a legacy write persisted without a version', async () => {
       fetchSetStatsBatch.mockResolvedValue([])
-      __resetWriteOutboxStoreForTests(
-        [
-          {
-            id: 'legacy',
-            type: 'set-player-stats',
-            createdAt: '2026-01-01T00:00:00.000Z',
-            updatedAt: '2026-01-01T00:00:00.000Z',
-            attempts: 0,
-            status: 'pending',
-            authScope: 'test-token',
-            dedupeKey: 'set-player-stats:p1:s1',
-            payload: {
-              playerId: 'p1',
-              seasonId: 's1',
-              stats: [{ dungeonId: 'd1', deaths: 1, yeets: 0 }],
-            },
+      __resetWriteOutboxStoreForTests([
+        {
+          id: 'legacy',
+          type: 'set-player-stats',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          attempts: 0,
+          status: 'pending',
+          authScope: 'test-token',
+          dedupeKey: 'set-player-stats:p1:s1',
+          payload: {
+            playerId: 'p1',
+            seasonId: 's1',
+            stats: [{ dungeonId: 'd1', deaths: 1, yeets: 0 }],
           },
-        ],
-        { keepInMemory: true },
-      )
+        },
+      ])
 
       await runSync()
 

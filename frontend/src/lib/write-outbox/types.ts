@@ -34,8 +34,30 @@ type PendingWriteBase = {
   attempts: number
   status: WriteStatus
   lastError?: string
+  /**
+   * SHA-256 fingerprint (`sha256:<hex>`, see auth-scope.ts) of the write key
+   * the edit was queued under; never the key itself. Null on legacy unscoped
+   * writes.
+   */
   authScope: string | null
   dedupeKey: string
+  /**
+   * Epoch ms before which an automatic retry must not send this write (backoff
+   * after a retryable failure). The sync schedules a timer for the earliest one.
+   */
+  nextAttemptAt?: number
+  /**
+   * Set while `syncing`: which tab sends it and until when. Another tab
+   * reclaims a `syncing` write only once it holds the cross-tab sync lock (the
+   * sender has finished or closed) or, without navigator.locks, after the
+   * lease expired.
+   */
+  syncLease?: SyncLease
+}
+
+export type SyncLease = {
+  owner: string
+  expiresAt: number
 }
 
 export type SetPlayerStatsWrite = PendingWriteBase & {

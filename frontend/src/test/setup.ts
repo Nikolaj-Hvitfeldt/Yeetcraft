@@ -35,3 +35,11 @@ vi.stubGlobal('localStorage', localStorageMock)
 beforeEach(() => {
   localStorageMock.clear()
 })
+
+// IndexedDB is not available in jsdom; every test gets the shared in-memory mock.
+vi.mock('idb-keyval', () => import('./idb-keyval-mock'))
+
+beforeEach(async () => {
+  const { resetIdbMock } = await import('./idb-keyval-mock')
+  resetIdbMock()
+})
