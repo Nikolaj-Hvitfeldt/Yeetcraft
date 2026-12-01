@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
 import { Routes, Route } from 'react-router-dom'
 import { ThemeProvider } from './hooks'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -6,17 +6,18 @@ import { LoadingSpinner } from './components/LoadingSpinner'
 import { AppLayout } from './components/layout/AppLayout'
 import { HomePage } from './components/home'
 import { RootRedirect } from './components/routing/RootRedirect'
+import { lazyWithReload } from './components/routing/lazy-with-reload'
 import { ScrollToTop } from './components/routing/ScrollToTop'
 import { AppUpdatePrompt } from './components/AppUpdatePrompt'
 import { REVIEW_PATH } from './utils/routes'
 
-const PlayerProfile = lazy(() =>
+const PlayerProfile = lazyWithReload(() =>
   import('./components/profile').then((module) => ({ default: module.PlayerProfile })),
 )
-const ReviewPage = lazy(() =>
+const ReviewPage = lazyWithReload(() =>
   import('./components/review').then((module) => ({ default: module.ReviewPage })),
 )
-const DungeonDetail = lazy(() =>
+const DungeonDetail = lazyWithReload(() =>
   import('./components/dungeon').then((module) => ({ default: module.DungeonDetail })),
 )
 

@@ -32,6 +32,8 @@ export const colorThemes = {
     },
     accent: {
       primary: '#FFB900',
+      // Accent colour for text on theme surfaces; `text-accent-primary` uses this.
+      primaryText: '#FFB900',
       secondary: '#FE9A00',
       purple: '#C27AFF',
     },
@@ -72,6 +74,9 @@ export const colorThemes = {
     },
     accent: {
       primary: '#9333EA',
+      // #9333EA is ~3.2:1 on surface.base; text needs >= 4.5:1 (WCAG AA), so
+      // text uses a lighter purple while fills, borders and rings keep #9333EA.
+      primaryText: '#C084FC',
       secondary: '#A855F7',
       purple: '#C27AFF',
     },
