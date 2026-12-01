@@ -68,7 +68,7 @@ Empty `seasonId` on optional query params resolves to the current season (`is_cu
 (generate one with `openssl rand -hex 32`), the same rule as `COMPANION_API_KEY`.
 
 - An empty, missing, or shorter `API_KEY` does **not** open writes — the server returns **503** on every `API_KEY` route (fail-closed) and logs a warning at startup. Failed attempts are not rate limited, so the key length is what makes guessing infeasible.
-- The frontend unlocks editing via `#token=` in the page URL fragment (never sent to the server), stored in `localStorage` and stripped from the URL. Legacy `?token=` page links are still read during the transition. See [ARCHITECTURE.md](./ARCHITECTURE.md#auth-model).
+- The frontend unlocks editing with a `#token=` editor link (legacy `?token=` links still work). How the link is handled, and the remaining browser-history risk: [ARCHITECTURE.md](./ARCHITECTURE.md#auth-model).
 - `PATCH` requests send `X-API-Key`. The backend also accepts `Authorization: Bearer <token>` (scheme matched case-insensitively). A non-empty Bearer token takes precedence over `X-API-Key`; an empty Bearer token or another scheme falls back to `X-API-Key`.
 - Query `?token=` on **API** routes is **not** supported.
 - Token comparison uses constant-time equality of SHA-256 digests, so timing reveals neither the key nor its length.
@@ -128,8 +128,9 @@ HTTP/1.1 409 Conflict
 ```
 
 - **Back-compatible:** a row without `expectedRevision` is last-writer-wins, as
-  before. ADR 002 makes it required once the frontend sends it; that switch is a
-  later change.
+  before. The website sends it for every row whose loaded stats carry a
+  `revision`, which this backend always returns (Phase 4). Making it required,
+  as ADR 002 intends, is still an open change.
 - The 200 response rows gain `revision` (the new value after the write).
 
 ## Website corrections
@@ -382,8 +383,10 @@ only records server behavior and decisions.
 - **Audit:** one log line per request with `batchId`, event count, outcome counts
   or the stable error code. No bodies, GUIDs, causes, or credentials.
 
-Do not enable companion writes in production until the frontend sends
-`expectedRevision` (ADR 002 rollout order).
+The ADR 002 rollout precondition (the website sends `expectedRevision`) is met.
+On a hosted database, set `COMPANION_API_KEY` only after migrations 005 and 006
+are applied and the current backend is deployed
+([deploy order](../backend/db/migrations/README.md)).
 
 ## CORS
 

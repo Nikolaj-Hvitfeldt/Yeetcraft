@@ -49,7 +49,7 @@ The Go pool enables simple-protocol mode when a Supabase transaction pooler URL 
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Alternative connection fields |
 | `DB_SSL_MODE` | PostgreSQL `sslmode` (default: `require`) |
 | `API_KEY` | Required for browser writes (PATCH stats, corrections) and review routes, at least 32 characters (`openssl rand -hex 32`); empty, missing, or shorter fails closed (503) |
-| `COMPANION_API_KEY` | Companion ingest key, separate from `API_KEY`, at least 32 characters (`openssl rand -hex 32`). Empty, missing, or shorter fails closed with 503 `companion_api_unconfigured` on `POST /api/companion/v1/deaths/batch` only. Leave unset in production until the frontend sends `expectedRevision` |
+| `COMPANION_API_KEY` | Companion ingest key, separate from `API_KEY`, at least 32 characters (`openssl rand -hex 32`). Empty, missing, or shorter fails closed with 503 `companion_api_unconfigured` on `POST /api/companion/v1/deaths/batch` only. On a hosted database, set it only after migrations 005 and 006 are applied and the current backend is deployed |
 | `COMPANION_RATE_LIMIT_PER_MINUTE` | Optional ingest rate per client address (default `30`) |
 | `COMPANION_RATE_LIMIT_BURST` | Optional ingest burst (default `10`) |
 | `CORS_ALLOWED_ORIGINS` | Optional comma-separated browser origins |
@@ -72,9 +72,7 @@ Copy `frontend/.env.example` to `.env` if you need to override the API base URL.
 
 ### Write unlock (local)
 
-Open any page with `#token=<same value as API_KEY>`, for example `http://localhost:5173/#token=<API_KEY>`. The frontend stores the token and strips it from the URL. The key is in the fragment so it never reaches the server or its logs. Old `?token=` links still work for now, but share `#token=` links. Public browsing needs no token.
-
-If a device already has a different key saved, the page asks before replacing it. When the server rejects a key (for example after `API_KEY` is rotated), the Review page and profiles say the editor link is no longer valid; send editors a new `#token=` link.
+Open any page with `#token=<same value as API_KEY>`, for example `http://localhost:3000/#token=<API_KEY>`. Public browsing needs no token. How the link is stored, replaced, and rejected, and the remaining browser-history risk: [ARCHITECTURE.md](./ARCHITECTURE.md#auth-model).
 
 ## Test database and E2E
 
@@ -111,16 +109,11 @@ go build ./cmd/server
 .\scripts\testdb.ps1 prepare
 ```
 
-### Regenerating README screenshots
+### README screenshots
 
-With API on `:8080` and `npm run preview` on `:4173`:
-
-```powershell
-cd frontend
-node ./scripts/capture-readme-screenshots.mjs
-```
-
-Outputs land in `docs/assets/screenshots/`. Edit-mode capture requires `API_KEY` in the environment or `backend/.env`.
+The README images live in `docs/assets/screenshots/`. There is no capture
+script in the repository; replace them by hand from `npm run preview`
+(`:4173`) against a local API on `:8080`.
 
 ## GitHub repository metadata
 
@@ -139,4 +132,4 @@ gh repo edit Nikolaj-Hvitfeldt/Yeetcraft `
   --add-topic portfolio
 ```
 
-Social preview image source: [`docs/assets/social-preview.png`](../docs/assets/social-preview.png) (Daytime Hall of Shame). Upload under **Settings → General → Social preview**.
+Social preview image source: [`docs/assets/social-preview.png`](./assets/social-preview.png) (Daytime Hall of Shame). Upload under **Settings → General → Social preview**.
