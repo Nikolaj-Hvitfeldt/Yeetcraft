@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/joho/godotenv"
@@ -33,9 +34,13 @@ func main() {
 
 	statsRepository := repository.NewStatsRepository(databasePool)
 	playersRepository := repository.NewPlayersRepository(databasePool)
+	ingestRepository := repository.NewIngestRepository(databasePool)
+	correctionsRepository := repository.NewCorrectionsRepository(databasePool)
 	healthHandler := handler.NewHealthHandler()
 	statsHandler := handler.NewStatsHandler(statsRepository)
 	playersHandler := handler.NewPlayersHandler(playersRepository)
+	companionIngestHandler := handler.NewCompanionIngestHandler(ingestRepository)
+	correctionsHandler := handler.NewCorrectionsHandler(correctionsRepository)
 
 	router := chi.NewRouter()
 	router.Use(appmiddleware.RecoverJSON)
@@ -53,6 +58,21 @@ func main() {
 
 	writeRouter := router.With(appmiddleware.APIKey(appConfig.APIKey))
 	writeRouter.Patch("/api/stats/batch", statsHandler.SetStatsBatch)
+	writeRouter.Post("/api/death-events/{eventId}/corrections", correctionsHandler.Create)
+
+	// Companion ingest: separate COMPANION_API_KEY (never API_KEY), route-level rate limit.
+	companionRateLimiter := appmiddleware.NewCompanionRateLimiter(
+		appConfig.Companion.RateLimitPerMinute,
+		appConfig.Companion.RateLimitBurst,
+	)
+	companionRouter := router.With(
+		companionRateLimiter.Middleware,
+		appmiddleware.CompanionAPIKey(appConfig.CompanionAPIKey),
+	)
+	companionRouter.Post("/api/companion/v1/deaths/batch", companionIngestHandler.IngestDeathsBatch)
+	if strings.TrimSpace(appConfig.CompanionAPIKey) == "" {
+		log.Printf("COMPANION_API_KEY not configured; companion ingest returns 503")
+	}
 
 	serverAddress := appConfig.Server.Address()
 	log.Printf("starting server on %s", serverAddress)

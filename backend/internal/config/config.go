@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,12 +19,26 @@ const (
 	defaultDBUser     = "postgres"
 	defaultDBPassword = ""
 	defaultDBSSLMode  = "require"
+
+	defaultCompanionRatePerMinute = 30
+	defaultCompanionRateBurst     = 10
 )
 
 type Config struct {
 	Server   ServerConfig
 	Database DatabaseConfig
-	APIKey   string
+	// APIKey protects browser writes (PATCH /api/stats/batch, website corrections).
+	APIKey string
+	// CompanionAPIKey protects companion ingest only. It is never interchangeable with
+	// APIKey; empty fails closed with 503 on the ingest route.
+	CompanionAPIKey string
+	Companion       CompanionConfig
+}
+
+// CompanionConfig holds companion ingest route limits.
+type CompanionConfig struct {
+	RateLimitPerMinute int
+	RateLimitBurst     int
 }
 
 type ServerConfig struct {
@@ -51,8 +66,13 @@ func Load() Config {
 			Host: getenv("SERVER_HOST", defaultServerHost),
 			Port: getenv("SERVER_PORT", defaultServerPort),
 		},
-		Database: loadDatabaseConfig(),
-		APIKey:   os.Getenv("API_KEY"),
+		Database:        loadDatabaseConfig(),
+		APIKey:          os.Getenv("API_KEY"),
+		CompanionAPIKey: os.Getenv("COMPANION_API_KEY"),
+		Companion: CompanionConfig{
+			RateLimitPerMinute: getenvInt("COMPANION_RATE_LIMIT_PER_MINUTE", defaultCompanionRatePerMinute),
+			RateLimitBurst:     getenvInt("COMPANION_RATE_LIMIT_BURST", defaultCompanionRateBurst),
+		},
 	}
 }
 
@@ -112,6 +132,15 @@ func (databaseConfig DatabaseConfig) UsesTransactionPooler() bool {
 func getenv(key string, fallback string) string {
 	value := os.Getenv(key)
 	if value == "" {
+		return fallback
+	}
+
+	return value
+}
+
+func getenvInt(key string, fallback int) int {
+	value, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key)))
+	if err != nil || value < 1 {
 		return fallback
 	}
 
