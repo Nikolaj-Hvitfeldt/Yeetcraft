@@ -83,7 +83,6 @@ func TestCorrectionTransitionsApplyStructuralMath(t *testing.T) {
 	if count := countRows(t, ctx, `select count(*)::int from death_events`); count != 1 {
 		t.Fatalf("corrections must never insert a second event, got %d", count)
 	}
-	requireNoDrift(t, ctx)
 }
 
 func TestCorrectionIdempotencyStaleRevisionAndNoOp(t *testing.T) {

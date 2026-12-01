@@ -158,19 +158,6 @@ func countRows(t *testing.T, ctx context.Context, query string, args ...any) int
 	return count
 }
 
-func requireNoDrift(t *testing.T, ctx context.Context) {
-	t.Helper()
-	drift := countRows(t, ctx, `
-		select count(*)::int from player_dungeon_stats pds
-		left join player_dungeon_totals totals
-			on totals.player_id = pds.player_id and totals.season_id = pds.season_id and totals.dungeon_id = pds.dungeon_id
-		where pds.deaths <> coalesce(totals.deaths, 0) or pds.yeets <> coalesce(totals.yeets, 0)
-	`)
-	if drift != 0 {
-		t.Fatalf("%d player_dungeon_stats snapshot(s) drifted from player_dungeon_totals", drift)
-	}
-}
-
 func TestIngestAcceptsEventsAndDerivesTotals(t *testing.T) {
 	ctx := setupIntegrationTest(t)
 	encounterID := 2901
@@ -231,7 +218,6 @@ func TestIngestAcceptsEventsAndDerivesTotals(t *testing.T) {
 		t.Fatalf("unexpected public read after ingest: %#v", playerStats.Dungeons[0])
 	}
 
-	requireNoDrift(t, ctx)
 }
 
 func TestIngestReplayAndDuplicatesNeverChangeTotals(t *testing.T) {
@@ -537,7 +523,6 @@ func TestIngestConcurrentInstallationsCountEachDeathOnce(t *testing.T) {
 	if martin.Deaths != 3 {
 		t.Fatalf("expected martin alpha 1 + 2 deaths, got %#v", martin)
 	}
-	requireNoDrift(t, ctx)
 }
 
 func TestIngestFullBatchUsesBulkWrites(t *testing.T) {
@@ -573,7 +558,6 @@ func TestIngestFullBatchUsesBulkWrites(t *testing.T) {
 	if seb := readCell(t, ctx, testdb.PlayerSebID, testdb.SeasonID, testdb.DungeonAlphaID); seb.Deaths != 3+250 || seb.Revision != 1 {
 		t.Fatalf("expected seb alpha 3+250 deaths at revision 1, got %#v", seb)
 	}
-	requireNoDrift(t, ctx)
 }
 
 func TestCanonicalEventsBlockCascadingDeletes(t *testing.T) {

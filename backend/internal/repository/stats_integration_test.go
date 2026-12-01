@@ -317,7 +317,7 @@ func readPlayerDungeonStat(
 	var yeets int
 	err := integrationClient.Pool().QueryRow(ctx, `
 		select deaths, yeets
-		from player_dungeon_stats
+		from player_dungeon_totals
 		where player_id = $1::uuid
 			and season_id = $2::uuid
 			and dungeon_id = $3::uuid

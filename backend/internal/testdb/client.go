@@ -229,21 +229,18 @@ func (client *Client) Verify(ctx context.Context) error {
 		var deaths int
 		var yeets int
 		var revision int
+		// Displayed totals come from the derived view; a cell without a revision row
+		// has revision 0.
 		err := client.pool.QueryRow(ctx, `
-			select deaths, yeets, revision
-			from player_dungeon_stats
-			where player_id = $1::uuid
-				and season_id = $2::uuid
-				and dungeon_id = $3::uuid
+			select
+				coalesce((select deaths from player_dungeon_totals
+					where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid), 0),
+				coalesce((select yeets from player_dungeon_totals
+					where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid), 0),
+				coalesce((select revision from player_dungeon_stats
+					where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid), 0)
 		`, baseline.PlayerID, SeasonID, baseline.DungeonID).Scan(&deaths, &yeets, &revision)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf(
-					"verify stats: missing baseline row player=%s dungeon=%s",
-					baseline.PlayerID,
-					baseline.DungeonID,
-				)
-			}
 			return fmt.Errorf("verify stats: %w", err)
 		}
 
@@ -273,7 +270,7 @@ func (client *Client) Verify(ctx context.Context) error {
 }
 
 // verifyLedger checks the ADR 002 ledger: seeded legacy baseline rows, no manual
-// adjustments or events in the seeded season, and snapshot == derived totals.
+// adjustments or events in the seeded season.
 func (client *Client) verifyLedger(ctx context.Context) error {
 	for _, baseline := range BaselineStats {
 		for category, expected := range map[string]int{"death": baseline.Deaths, "yeet": baseline.Yeets} {
@@ -308,28 +305,17 @@ func (client *Client) verifyLedger(ctx context.Context) error {
 
 	var manualRows int
 	var seasonEvents int
-	var driftedCells int
 	err := client.pool.QueryRow(ctx, `
 		select
 			(select count(*) from stat_adjustments where season_id = $1::uuid and reason = 'manual')::int,
-			(select count(*) from death_events where season_id = $1::uuid)::int,
-			(select count(*) from player_dungeon_stats pds
-				left join player_dungeon_totals totals
-					on totals.player_id = pds.player_id
-					and totals.season_id = pds.season_id
-					and totals.dungeon_id = pds.dungeon_id
-				where pds.deaths <> coalesce(totals.deaths, 0)
-					or pds.yeets <> coalesce(totals.yeets, 0))::int
-	`, SeasonID).Scan(&manualRows, &seasonEvents, &driftedCells)
+			(select count(*) from death_events where season_id = $1::uuid)::int
+	`, SeasonID).Scan(&manualRows, &seasonEvents)
 	if err != nil {
 		return fmt.Errorf("verify ledger: %w", err)
 	}
 
 	if manualRows != 0 || seasonEvents != 0 {
 		return fmt.Errorf("verify ledger: expected no manual adjustments or events, got %d manual and %d events", manualRows, seasonEvents)
-	}
-	if driftedCells != 0 {
-		return fmt.Errorf("verify ledger: %d player_dungeon_stats snapshot(s) differ from player_dungeon_totals", driftedCells)
 	}
 
 	return nil

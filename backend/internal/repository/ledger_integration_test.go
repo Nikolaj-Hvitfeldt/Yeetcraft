@@ -6,7 +6,10 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 
 	"yeetcraft/backend/internal/testdb"
 )
@@ -88,9 +91,54 @@ const (
 	`
 )
 
-func legacyLeaderboard(t *testing.T, ctx context.Context, seasonID string) []LeaderboardEntry {
+// preLedgerRow is one pre-Phase-3 absolute player_dungeon_stats row.
+type preLedgerRow struct {
+	PlayerID  string
+	SeasonID  string
+	DungeonID string
+	Deaths    int
+	Yeets     int
+}
+
+// openPreLedgerTable returns a transaction holding a temporary pre_ledger_stats table
+// with the old player_dungeon_stats shape, so the legacy read SQL can run unchanged
+// against absolute values.
+func openPreLedgerTable(t *testing.T, ctx context.Context, rows []preLedgerRow) pgx.Tx {
 	t.Helper()
-	rows, err := integrationClient.Pool().Query(ctx, legacyLeaderboardQuery, seasonID)
+	transaction, err := integrationClient.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin pre-ledger transaction: %v", err)
+	}
+	t.Cleanup(func() { _ = transaction.Rollback(context.Background()) })
+
+	if _, err := transaction.Exec(ctx, `
+		create temp table pre_ledger_stats (
+			player_id uuid not null,
+			season_id uuid not null,
+			dungeon_id uuid not null,
+			deaths int not null,
+			yeets int not null
+		) on commit drop
+	`); err != nil {
+		t.Fatalf("create pre_ledger_stats: %v", err)
+	}
+	for _, row := range rows {
+		if _, err := transaction.Exec(ctx, `
+			insert into pre_ledger_stats values ($1::uuid, $2::uuid, $3::uuid, $4, $5)
+		`, row.PlayerID, row.SeasonID, row.DungeonID, row.Deaths, row.Yeets); err != nil {
+			t.Fatalf("insert pre_ledger_stats: %v", err)
+		}
+	}
+	return transaction
+}
+
+func legacySQL(query string) string {
+	return strings.ReplaceAll(query, "player_dungeon_stats", "pre_ledger_stats")
+}
+
+func legacyLeaderboard(t *testing.T, ctx context.Context, transaction pgx.Tx, seasonID string) []LeaderboardEntry {
+	t.Helper()
+	rows, err := transaction.Query(ctx, legacySQL(legacyLeaderboardQuery), seasonID)
 	if err != nil {
 		t.Fatalf("legacy leaderboard: %v", err)
 	}
@@ -106,9 +154,9 @@ func legacyLeaderboard(t *testing.T, ctx context.Context, seasonID string) []Lea
 	return entries
 }
 
-func legacySeasonDungeons(t *testing.T, ctx context.Context, seasonID string) []DungeonSummary {
+func legacySeasonDungeons(t *testing.T, ctx context.Context, transaction pgx.Tx, seasonID string) []DungeonSummary {
 	t.Helper()
-	rows, err := integrationClient.Pool().Query(ctx, legacySeasonDungeonsQuery, seasonID)
+	rows, err := transaction.Query(ctx, legacySQL(legacySeasonDungeonsQuery), seasonID)
 	if err != nil {
 		t.Fatalf("legacy season dungeons: %v", err)
 	}
@@ -124,9 +172,9 @@ func legacySeasonDungeons(t *testing.T, ctx context.Context, seasonID string) []
 	return dungeons
 }
 
-func legacyDungeonLeaderboard(t *testing.T, ctx context.Context, seasonID string, dungeonID string) []DungeonLeaderboardEntry {
+func legacyDungeonLeaderboard(t *testing.T, ctx context.Context, transaction pgx.Tx, seasonID string, dungeonID string) []DungeonLeaderboardEntry {
 	t.Helper()
-	rows, err := integrationClient.Pool().Query(ctx, legacyDungeonLeaderboardQuery, seasonID, dungeonID)
+	rows, err := transaction.Query(ctx, legacySQL(legacyDungeonLeaderboardQuery), seasonID, dungeonID)
 	if err != nil {
 		t.Fatalf("legacy dungeon leaderboard: %v", err)
 	}
@@ -142,9 +190,9 @@ func legacyDungeonLeaderboard(t *testing.T, ctx context.Context, seasonID string
 	return entries
 }
 
-func legacyMistakeLeaders(t *testing.T, ctx context.Context, seasonID string) []DungeonMistakeLeader {
+func legacyMistakeLeaders(t *testing.T, ctx context.Context, transaction pgx.Tx, seasonID string) []DungeonMistakeLeader {
 	t.Helper()
-	rows, err := integrationClient.Pool().Query(ctx, legacyMistakeLeadersQuery, seasonID)
+	rows, err := transaction.Query(ctx, legacySQL(legacyMistakeLeadersQuery), seasonID)
 	if err != nil {
 		t.Fatalf("legacy mistake leaders: %v", err)
 	}
@@ -160,33 +208,34 @@ func legacyMistakeLeaders(t *testing.T, ctx context.Context, seasonID string) []
 	return leaders
 }
 
-// requireReadParity compares every public aggregate read against the legacy SQL.
-func requireReadParity(t *testing.T, ctx context.Context, seasonID string) {
+// requireReadParity compares every public aggregate read (derived from events and
+// the ledger) with the pre-Phase-3 read SQL run over the expected absolute values.
+func requireReadParity(t *testing.T, ctx context.Context, expected []preLedgerRow, seasonID string) {
 	t.Helper()
-	requireNoDrift(t, ctx)
+	transaction := openPreLedgerTable(t, ctx, expected)
 
 	leaderboard, err := integrationRepo.ListLeaderboard(ctx, seasonID)
 	if err != nil {
 		t.Fatalf("ListLeaderboard: %v", err)
 	}
-	if expected := legacyLeaderboard(t, ctx, seasonID); !reflect.DeepEqual(leaderboard, expected) {
-		t.Fatalf("leaderboard parity:\nnew %#v\nold %#v", leaderboard, expected)
+	if legacy := legacyLeaderboard(t, ctx, transaction, seasonID); !reflect.DeepEqual(leaderboard, legacy) {
+		t.Fatalf("leaderboard parity:\nnew %#v\nold %#v", leaderboard, legacy)
 	}
 
 	_, dungeons, err := integrationRepo.ListSeasonDungeons(ctx, seasonID)
 	if err != nil {
 		t.Fatalf("ListSeasonDungeons: %v", err)
 	}
-	if expected := legacySeasonDungeons(t, ctx, seasonID); !reflect.DeepEqual(dungeons, expected) {
-		t.Fatalf("season dungeons parity:\nnew %#v\nold %#v", dungeons, expected)
+	if legacy := legacySeasonDungeons(t, ctx, transaction, seasonID); !reflect.DeepEqual(dungeons, legacy) {
+		t.Fatalf("season dungeons parity:\nnew %#v\nold %#v", dungeons, legacy)
 	}
 
 	leaders, err := integrationRepo.ListDungeonMistakeLeaders(ctx, seasonID)
 	if err != nil {
 		t.Fatalf("ListDungeonMistakeLeaders: %v", err)
 	}
-	if expected := legacyMistakeLeaders(t, ctx, seasonID); !reflect.DeepEqual(leaders, expected) {
-		t.Fatalf("mistake leaders parity:\nnew %#v\nold %#v", leaders, expected)
+	if legacy := legacyMistakeLeaders(t, ctx, transaction, seasonID); !reflect.DeepEqual(leaders, legacy) {
+		t.Fatalf("mistake leaders parity:\nnew %#v\nold %#v", leaders, legacy)
 	}
 
 	for _, dungeon := range dungeons {
@@ -194,11 +243,15 @@ func requireReadParity(t *testing.T, ctx context.Context, seasonID string) {
 		if err != nil {
 			t.Fatalf("ListDungeonLeaderboard: %v", err)
 		}
-		if expected := legacyDungeonLeaderboard(t, ctx, seasonID, dungeon.ID); !reflect.DeepEqual(dungeonLeaderboard.Leaderboard, expected) {
-			t.Fatalf("dungeon leaderboard parity for %s:\nnew %#v\nold %#v", dungeon.Name, dungeonLeaderboard.Leaderboard, expected)
+		if legacy := legacyDungeonLeaderboard(t, ctx, transaction, seasonID, dungeon.ID); !reflect.DeepEqual(dungeonLeaderboard.Leaderboard, legacy) {
+			t.Fatalf("dungeon leaderboard parity for %s:\nnew %#v\nold %#v", dungeon.Name, dungeonLeaderboard.Leaderboard, legacy)
 		}
 	}
 
+	expectedCells := make(map[string]preLedgerRow, len(expected))
+	for _, row := range expected {
+		expectedCells[row.PlayerID+"/"+row.SeasonID+"/"+row.DungeonID] = row
+	}
 	for _, entry := range leaderboard {
 		playerStats, err := integrationRepo.GetPlayerStats(ctx, entry.PlayerID, seasonID)
 		if err != nil {
@@ -208,24 +261,53 @@ func requireReadParity(t *testing.T, ctx context.Context, seasonID string) {
 			t.Fatalf("player stats totals disagree with leaderboard for %s", entry.DisplayName)
 		}
 		for _, dungeonStats := range playerStats.Dungeons {
-			deaths, yeets, err := readPlayerDungeonStat(ctx, entry.PlayerID, seasonID, dungeonStats.Dungeon.ID)
-			if err != nil {
-				t.Fatalf("read snapshot: %v", err)
-			}
-			if dungeonStats.Deaths != deaths || dungeonStats.Yeets != yeets {
+			want := expectedCells[entry.PlayerID+"/"+seasonID+"/"+dungeonStats.Dungeon.ID]
+			if dungeonStats.Deaths != want.Deaths || dungeonStats.Yeets != want.Yeets {
 				t.Fatalf("player stats parity %s/%s: new %d/%d old %d/%d",
-					entry.DisplayName, dungeonStats.Dungeon.Name, dungeonStats.Deaths, dungeonStats.Yeets, deaths, yeets)
+					entry.DisplayName, dungeonStats.Dungeon.Name, dungeonStats.Deaths, dungeonStats.Yeets, want.Deaths, want.Yeets)
 			}
 		}
 	}
 }
 
-func TestReadParityAtBaselineAndAfterMixedWrites(t *testing.T) {
-	ctx := setupIntegrationTest(t)
-	requireReadParity(t, ctx, testdb.SeasonID)
-	requireReadParity(t, ctx, testdb.IsolationSeasonID)
+// seededAbsolutes is the pre-ledger absolute state that the seeded legacy baseline
+// (plus the isolation fixture) represents.
+func seededAbsolutes() []preLedgerRow {
+	rows := make([]preLedgerRow, 0, len(testdb.BaselineStats)+1)
+	for _, baseline := range testdb.BaselineStats {
+		rows = append(rows, preLedgerRow{
+			PlayerID: baseline.PlayerID, SeasonID: testdb.SeasonID, DungeonID: baseline.DungeonID,
+			Deaths: baseline.Deaths, Yeets: baseline.Yeets,
+		})
+	}
+	return append(rows, preLedgerRow{
+		PlayerID: testdb.PlayerMartinID, SeasonID: testdb.IsolationSeasonID, DungeonID: testdb.DungeonAlphaID,
+		Deaths: 7, Yeets: 4,
+	})
+}
 
-	// Mixed history: ingest, PATCH, and a correction across several cells.
+func withAbsolute(rows []preLedgerRow, playerID string, dungeonID string, deaths int, yeets int) []preLedgerRow {
+	updated := append([]preLedgerRow(nil), rows...)
+	for index := range updated {
+		if updated[index].PlayerID == playerID && updated[index].SeasonID == testdb.SeasonID && updated[index].DungeonID == dungeonID {
+			updated[index].Deaths = deaths
+			updated[index].Yeets = yeets
+			return updated
+		}
+	}
+	return append(updated, preLedgerRow{PlayerID: playerID, SeasonID: testdb.SeasonID, DungeonID: dungeonID, Deaths: deaths, Yeets: yeets})
+}
+
+func TestReadParityWithPreLedgerAbsolutes(t *testing.T) {
+	ctx := setupIntegrationTest(t)
+	requireReadParity(t, ctx, seededAbsolutes(), testdb.SeasonID)
+	requireReadParity(t, ctx, seededAbsolutes(), testdb.IsolationSeasonID)
+}
+
+func TestReadParityAfterMixedWrites(t *testing.T) {
+	ctx := setupIntegrationTest(t)
+
+	// Ingest, a correction, and a PATCH across several cells.
 	accepted := ingest(t, ctx, buildBatch(t, batchID(300),
 		makeEvent(eventSpec{guid: sebGUID, death: "2025-03-01T22:00:00.000000000Z"}),
 		makeEvent(eventSpec{guid: nikoGUID, death: "2025-03-01T22:01:00.000000000Z"}),
@@ -243,7 +325,12 @@ func TestReadParityAtBaselineAndAfterMixedWrites(t *testing.T) {
 		t.Fatalf("patch: %v", err)
 	}
 
-	requireReadParity(t, ctx, testdb.SeasonID)
+	expected := seededAbsolutes()
+	expected = withAbsolute(expected, testdb.PlayerSebID, testdb.DungeonAlphaID, 4, 1)
+	expected = withAbsolute(expected, testdb.PlayerNikoID, testdb.DungeonAlphaID, 0, 1)
+	expected = withAbsolute(expected, testdb.PlayerNikoID, testdb.DungeonBetaID, 2, 1)
+	expected = withAbsolute(expected, testdb.PlayerMartinID, testdb.DungeonAlphaID, 6, 2)
+	requireReadParity(t, ctx, expected, testdb.SeasonID)
 }
 
 func TestPatchReplacesSingleManualAdjustment(t *testing.T) {
@@ -287,7 +374,6 @@ func TestPatchReplacesSingleManualAdjustment(t *testing.T) {
 	if events := countRows(t, ctx, `select count(*)::int from death_events`); events != 2 {
 		t.Fatalf("PATCH must never create or delete events, got %d", events)
 	}
-	requireNoDrift(t, ctx)
 }
 
 func requireAdjustments(t *testing.T, ctx context.Context, playerID string, dungeonID string, expected map[string]int) {
@@ -362,7 +448,6 @@ func TestPatchWithoutExpectedRevisionIsLastWriterWins(t *testing.T) {
 	if rows[0].Deaths != 2 || rows[0].Yeets != 0 || rows[0].Revision != 2 {
 		t.Fatalf("unexpected row: %#v", rows[0])
 	}
-	requireNoDrift(t, ctx)
 }
 
 func TestPatchCreatesNewCellAtRevisionOne(t *testing.T) {
@@ -386,48 +471,4 @@ func TestPatchCreatesNewCellAtRevisionOne(t *testing.T) {
 	if stats.Dungeons[0].Revision != 1 || stats.Dungeons[0].Deaths != 2 {
 		t.Fatalf("editor read must expose the new revision, got %#v", stats.Dungeons[0])
 	}
-}
-
-func TestLegacyBaselineImportCutover(t *testing.T) {
-	ctx := setupIntegrationTest(t)
-
-	// Simulate a pre-migration hosted cell: absolutes in player_dungeon_stats, no ledger.
-	if _, err := integrationClient.Pool().Exec(ctx, `
-		insert into player_dungeon_stats (player_id, season_id, dungeon_id, deaths, yeets)
-		values ($1::uuid, $2::uuid, $3::uuid, 2, 5)
-	`, testdb.PlayerNiklasID, testdb.IsolationSeasonID, testdb.DungeonAlphaID); err != nil {
-		t.Fatalf("insert pre-ledger cell: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = integrationClient.Pool().Exec(context.Background(), `
-			delete from stat_adjustments where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid
-		`, testdb.PlayerNiklasID, testdb.IsolationSeasonID, testdb.DungeonAlphaID)
-		_, _ = integrationClient.Pool().Exec(context.Background(), `
-			delete from player_dungeon_stats where player_id = $1::uuid and season_id = $2::uuid and dungeon_id = $3::uuid
-		`, testdb.PlayerNiklasID, testdb.IsolationSeasonID, testdb.DungeonAlphaID)
-	})
-
-	inserted, err := integrationRepo.ImportLegacyBaseline(ctx)
-	if err != nil {
-		t.Fatalf("ImportLegacyBaseline: %v", err)
-	}
-	if inserted != 2 {
-		t.Fatalf("expected only the un-ledgered cell to import (2 rows), got %d", inserted)
-	}
-
-	// Old absolutes and the new derived reads agree for every season.
-	requireReadParity(t, ctx, testdb.IsolationSeasonID)
-	requireReadParity(t, ctx, testdb.SeasonID)
-
-	again, err := integrationRepo.ImportLegacyBaseline(ctx)
-	if err != nil || again != 0 {
-		t.Fatalf("import must be idempotent, got %d rows err=%v", again, err)
-	}
-
-	// Cells that already have events are never re-imported (no double counting).
-	ingest(t, ctx, buildBatch(t, batchID(304), makeEvent(eventSpec{guid: sebGUID, death: "2025-03-01T22:40:00.000000000Z"})))
-	if again, err := integrationRepo.ImportLegacyBaseline(ctx); err != nil || again != 0 {
-		t.Fatalf("import after ingest must insert nothing, got %d err=%v", again, err)
-	}
-	requireReadParity(t, ctx, testdb.SeasonID)
 }

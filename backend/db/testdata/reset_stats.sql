@@ -1,4 +1,4 @@
--- Restore mutable stats, the adjustment ledger, and companion ingest state to the
+-- Restore the adjustment ledger, cell revisions, and companion ingest state to the
 -- seeded baseline. Idempotent; no truncates. Test databases only (guarded tooling).
 
 -- Companion ingest and website corrections are always test-created in testdb.
@@ -35,29 +35,6 @@ on conflict (player_id, season_id, dungeon_id, category, reason) do update set
   amount = excluded.amount,
   updated_at = now();
 
--- Cells created by test writes (no baseline row left) are removed.
-delete from player_dungeon_stats pds
-where not exists (
-  select 1 from stat_adjustments adjustments
-  where adjustments.player_id = pds.player_id
-    and adjustments.season_id = pds.season_id
-    and adjustments.dungeon_id = pds.dungeon_id
-);
-
--- Re-derive every snapshot from the ledger and reset revisions.
-update player_dungeon_stats pds
-set
-  deaths = coalesce((
-    select totals.deaths from player_dungeon_totals totals
-    where totals.player_id = pds.player_id
-      and totals.season_id = pds.season_id
-      and totals.dungeon_id = pds.dungeon_id
-  ), 0),
-  yeets = coalesce((
-    select totals.yeets from player_dungeon_totals totals
-    where totals.player_id = pds.player_id
-      and totals.season_id = pds.season_id
-      and totals.dungeon_id = pds.dungeon_id
-  ), 0),
-  revision = 0,
-  updated_at = now();
+-- Revisions return to 0: player_dungeon_stats only stores revisions, and a cell
+-- without a row has revision 0.
+delete from player_dungeon_stats;

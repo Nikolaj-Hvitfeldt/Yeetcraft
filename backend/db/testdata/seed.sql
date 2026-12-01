@@ -93,19 +93,5 @@ on conflict (player_id, season_id, dungeon_id, category, reason) do update set
   amount = excluded.amount,
   updated_at = now();
 
--- Derived snapshot of the baseline cells (player_dungeon_stats = player_dungeon_totals)
-insert into player_dungeon_stats (player_id, season_id, dungeon_id, deaths, yeets, revision)
-values
-  ('eeee0002-0000-4000-8000-000000000001', 'eeee0001-0000-4000-8000-000000000001', 'eeee0003-0000-4000-8000-000000000001', 3, 1, 0),
-  ('eeee0002-0000-4000-8000-000000000001', 'eeee0001-0000-4000-8000-000000000001', 'eeee0003-0000-4000-8000-000000000002', 0, 2, 0),
-  ('eeee0002-0000-4000-8000-000000000002', 'eeee0001-0000-4000-8000-000000000001', 'eeee0003-0000-4000-8000-000000000001', 1, 0, 0),
-  ('eeee0002-0000-4000-8000-000000000002', 'eeee0001-0000-4000-8000-000000000001', 'eeee0003-0000-4000-8000-000000000002', 2, 3, 0),
-  ('eeee0002-0000-4000-8000-000000000003', 'eeee0001-0000-4000-8000-000000000001', 'eeee0003-0000-4000-8000-000000000001', 5, 0, 0),
-  ('eeee0002-0000-4000-8000-000000000003', 'eeee0001-0000-4000-8000-000000000001', 'eeee0003-0000-4000-8000-000000000002', 0, 1, 0),
-  ('eeee0002-0000-4000-8000-000000000004', 'eeee0001-0000-4000-8000-000000000001', 'eeee0003-0000-4000-8000-000000000001', 0, 0, 0),
-  ('eeee0002-0000-4000-8000-000000000004', 'eeee0001-0000-4000-8000-000000000001', 'eeee0003-0000-4000-8000-000000000002', 1, 1, 0)
-on conflict (player_id, season_id, dungeon_id) do update set
-  deaths = excluded.deaths,
-  yeets = excluded.yeets,
-  revision = excluded.revision,
-  updated_at = now();
+-- No player_dungeon_stats rows: seeded cells start at revision 0 (no row) and
+-- their displayed totals come from the legacy baseline above via player_dungeon_totals.

@@ -7,16 +7,15 @@ import (
 	"sort"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Aggregate ledger (ADR 002).
 //
 // displayed = event-derived + legacy_import baseline + manual adjustment, per
 // player x season x dungeon cell. The live derivation is the player_dungeon_totals
-// view; public reads use it directly. player_dungeon_stats keeps a snapshot of the
-// same totals plus the cell revision, rewritten by refreshAggregateCell inside every
-// transaction that changes events or adjustments.
+// view; public reads use it directly. player_dungeon_stats stores only the cell
+// revision, bumped by refreshAggregateCell inside every transaction that changes
+// events or adjustments for that cell.
 
 const (
 	adjustmentReasonLegacyImport = "legacy_import"
@@ -144,40 +143,43 @@ func replaceManualAdjustments(ctx context.Context, transaction pgx.Tx, cell aggr
 	return nil
 }
 
-// refreshAggregateCell recomputes the cell snapshot from player_dungeon_totals and
-// increments its revision by exactly one. Negative derived totals are rejected from
-// the view itself (ErrNegativeAggregate), not only by the snapshot CHECK.
+// refreshAggregateCell increments the cell revision by exactly one and returns the
+// cell's displayed totals from player_dungeon_totals. If the derived totals would be
+// negative nothing is written and ErrNegativeAggregate is returned.
 func refreshAggregateCell(ctx context.Context, transaction pgx.Tx, cell aggregateCell) (StatRow, error) {
 	var statRow StatRow
 	err := transaction.QueryRow(ctx, `
-		insert into player_dungeon_stats (player_id, season_id, dungeon_id, deaths, yeets, revision)
+		with totals as (
+			select
+				coalesce(derived.deaths, 0) as deaths,
+				coalesce(derived.yeets, 0) as yeets
+			from (select 1) as anchor
+			left join player_dungeon_totals derived
+				on derived.player_id = $1::uuid
+				and derived.season_id = $2::uuid
+				and derived.dungeon_id = $3::uuid
+		),
+		bumped as (
+			insert into player_dungeon_stats (player_id, season_id, dungeon_id, revision)
+			select $1::uuid, $2::uuid, $3::uuid, 1
+			from totals
+			where totals.deaths >= 0 and totals.yeets >= 0
+			on conflict (player_id, season_id, dungeon_id)
+			do update set
+				revision = player_dungeon_stats.revision + 1,
+				updated_at = now()
+			returning revision
+		)
 		select
-			$1::uuid,
-			$2::uuid,
-			$3::uuid,
-			coalesce(totals.deaths, 0),
-			coalesce(totals.yeets, 0),
-			1
-		from (select 1) as anchor
-		left join player_dungeon_totals totals
-			on totals.player_id = $1::uuid
-			and totals.season_id = $2::uuid
-			and totals.dungeon_id = $3::uuid
-		where coalesce(totals.deaths, 0) >= 0 and coalesce(totals.yeets, 0) >= 0
-		on conflict (player_id, season_id, dungeon_id)
-		do update set
-			deaths = excluded.deaths,
-			yeets = excluded.yeets,
-			revision = player_dungeon_stats.revision + 1,
-			updated_at = now()
-		returning
-			player_id::text,
-			season_id::text,
-			dungeon_id::text,
-			deaths,
-			yeets,
-			deaths + yeets as total_mistakes,
-			revision
+			$1::uuid::text,
+			$2::uuid::text,
+			$3::uuid::text,
+			totals.deaths,
+			totals.yeets,
+			totals.deaths + totals.yeets,
+			bumped.revision
+		from totals
+		cross join bumped
 	`, cell.PlayerID, cell.SeasonID, cell.DungeonID).Scan(
 		&statRow.PlayerID,
 		&statRow.SeasonID,
@@ -188,60 +190,12 @@ func refreshAggregateCell(ctx context.Context, transaction pgx.Tx, cell aggregat
 		&statRow.Revision,
 	)
 	if err != nil {
-		// No row: the derived totals (the view) are negative, so nothing was written.
+		// No row: the derived totals are negative, so the revision was not bumped.
 		if errors.Is(err, pgx.ErrNoRows) {
-			return StatRow{}, ErrNegativeAggregate
-		}
-		var pgError *pgconn.PgError
-		if errors.As(err, &pgError) && pgError.Code == "23514" {
 			return StatRow{}, ErrNegativeAggregate
 		}
 		return StatRow{}, fmt.Errorf("refresh aggregate cell: %w", err)
 	}
 
 	return statRow, nil
-}
-
-// legacyBaselineImportQuery converts pre-ledger player_dungeon_stats absolutes into
-// immutable legacy_import rows. Only cells with no ledger rows and no events are
-// imported, so it is idempotent and never double counts derived snapshots. The same
-// statement shape runs in migration 005.
-const legacyBaselineImportQuery = `
-	insert into stat_adjustments (player_id, season_id, dungeon_id, category, reason, amount)
-	select
-		pds.player_id,
-		pds.season_id,
-		pds.dungeon_id,
-		categories.category,
-		'legacy_import',
-		case when categories.category = 'death' then pds.deaths else pds.yeets end
-	from player_dungeon_stats pds
-	cross join (values ('death'), ('yeet')) as categories(category)
-	where not exists (
-		select 1 from stat_adjustments existing
-		where existing.player_id = pds.player_id
-			and existing.season_id = pds.season_id
-			and existing.dungeon_id = pds.dungeon_id
-	)
-	and not exists (
-		select 1 from death_events events
-		where events.player_id = pds.player_id
-			and events.season_id = pds.season_id
-			and events.dungeon_id = pds.dungeon_id
-	)
-	on conflict (player_id, season_id, dungeon_id, category, reason) do nothing
-`
-
-// ImportLegacyBaseline runs the ADR 002 cutover import and returns inserted rows.
-func (statsRepository StatsRepository) ImportLegacyBaseline(ctx context.Context) (int64, error) {
-	if statsRepository.pool == nil {
-		return 0, ErrDatabaseNotConfigured
-	}
-
-	commandTag, err := statsRepository.pool.Exec(ctx, legacyBaselineImportQuery)
-	if err != nil {
-		return 0, fmt.Errorf("import legacy baseline: %w", err)
-	}
-
-	return commandTag.RowsAffected(), nil
 }

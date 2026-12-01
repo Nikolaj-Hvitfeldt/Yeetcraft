@@ -235,10 +235,16 @@ func readAggregateForEvent(ctx context.Context, transaction pgx.Tx, eventID stri
 	var statRow StatRow
 	err := transaction.QueryRow(ctx, `
 		select
-			pds.player_id::text, pds.season_id::text, pds.dungeon_id::text,
-			pds.deaths, pds.yeets, pds.deaths + pds.yeets, pds.revision
+			events.player_id::text, events.season_id::text, events.dungeon_id::text,
+			coalesce(totals.deaths, 0), coalesce(totals.yeets, 0),
+			coalesce(totals.deaths, 0) + coalesce(totals.yeets, 0),
+			coalesce(pds.revision, 0)
 		from death_events events
-		join player_dungeon_stats pds
+		left join player_dungeon_totals totals
+			on totals.player_id = events.player_id
+			and totals.season_id = events.season_id
+			and totals.dungeon_id = events.dungeon_id
+		left join player_dungeon_stats pds
 			on pds.player_id = events.player_id
 			and pds.season_id = events.season_id
 			and pds.dungeon_id = events.dungeon_id

@@ -65,17 +65,14 @@ create table season_dungeons (
   primary key (season_id, dungeon_id)
 );
 
--- Aggregate cell per player x season x dungeon. Since Phase 3 (ADR 002) deaths and
--- yeets are a derived snapshot of player_dungeon_totals, rewritten only by the
--- repository in the same transaction as every ledger/event change. revision is the
--- compare-and-set token for PATCH expectedRevision.
+-- Aggregate cell revision per player x season x dungeon (ADR 002). Since Phase 3
+-- this table stores no totals: displayed deaths/yeets come only from the
+-- player_dungeon_totals view. revision is the compare-and-set token for PATCH
+-- expectedRevision; a cell without a row has revision 0.
 create table player_dungeon_stats (
   player_id uuid not null references players(id) on delete cascade,
   season_id uuid not null,
   dungeon_id uuid not null,
-
-  deaths int not null default 0 check (deaths >= 0),
-  yeets int not null default 0 check (yeets >= 0),
 
   updated_at timestamptz not null default now(),
   revision int not null default 0,

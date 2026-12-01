@@ -1,10 +1,14 @@
 -- Phase 3: companion ingest, canonical death events, website corrections, and the
 -- revision-protected adjustment ledger (ADR 001 / ADR 002).
--- Additive. Keep aligned with backend/db/schema.sql (fresh-database source of truth).
+-- Keep aligned with backend/db/schema.sql (fresh-database source of truth).
 --
 -- Cutover: every existing player_dungeon_stats row becomes an immutable
 -- legacy_import baseline (deaths and yeets), so displayed totals are unchanged.
 -- No runs, bosses, or death timestamps are fabricated for historic data.
+--
+-- NOT purely additive: after the import and a parity check, this migration drops
+-- player_dungeon_stats.deaths/yeets and increment_player_dungeon_stats. Take a
+-- backup first and apply the whole file as one transaction.
 
 alter table player_dungeon_stats
   add column revision int not null default 0;
@@ -240,8 +244,7 @@ alter table companion_review_items enable row level security;
 alter table death_event_corrections enable row level security;
 
 -- Legacy baseline import (ADR 002). Only cells with no ledger rows and no events are
--- imported, so re-running inserts nothing new and never double counts. Same
--- statement as repository.legacyBaselineImportQuery.
+-- imported, so it never double counts.
 insert into stat_adjustments (player_id, season_id, dungeon_id, category, reason, amount)
 select
   pds.player_id,
@@ -266,6 +269,33 @@ and not exists (
 )
 on conflict (player_id, season_id, dungeon_id, category, reason) do nothing;
 
--- Note: increment_player_dungeon_stats (migration 002, already revoked from
--- public/anon/authenticated) writes player_dungeon_stats directly and bypasses the
--- ledger. The API never calls it; do not use it after this migration.
+-- Parity guard: refuse to drop the old totals unless every cell's derived total
+-- equals its old absolute value. If this raises, the columns are left in place.
+do $$
+declare
+  mismatched integer;
+begin
+  select count(*) into mismatched
+  from player_dungeon_stats pds
+  left join player_dungeon_totals totals
+    on totals.player_id = pds.player_id
+    and totals.season_id = pds.season_id
+    and totals.dungeon_id = pds.dungeon_id
+  where coalesce(totals.deaths, 0) <> pds.deaths
+    or coalesce(totals.yeets, 0) <> pds.yeets;
+
+  if mismatched > 0 then
+    raise exception 'legacy baseline parity failed for % cell(s); not dropping totals', mismatched;
+  end if;
+end
+$$;
+
+-- player_dungeon_stats now stores only the cell revision. Totals live in the ledger
+-- and death_events; reads use player_dungeon_totals.
+alter table player_dungeon_stats
+  drop column deaths,
+  drop column yeets;
+
+-- increment_player_dungeon_stats (migration 002) wrote the dropped columns and
+-- bypassed the ledger. The API never called it.
+drop function if exists increment_player_dungeon_stats(uuid, uuid, uuid, int, int);

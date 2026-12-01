@@ -47,7 +47,7 @@ var SeededCharacters = []SeededCharacter{
 	{ID: "eeee0004-0000-4000-8000-000000000007", PlayerID: PlayerNikoID, Name: "LouiLoui", ClassKey: "evoker", DisplayOrder: 1, GUID: "Player-9999-00000007"},
 }
 
-// StatBaseline is one seeded player_dungeon_stats row at the known baseline.
+// StatBaseline is one seeded cell at the known baseline (legacy_import ledger rows).
 type StatBaseline struct {
 	PlayerID  string
 	DungeonID string
