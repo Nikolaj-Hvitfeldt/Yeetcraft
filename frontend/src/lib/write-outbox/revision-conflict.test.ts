@@ -16,6 +16,7 @@ import {
   recordSetPlayerStatsConflict,
   removeSupersededSetPlayerStatsRows,
   resetWriteForManualRetry,
+  updateWrite,
   upsertSetPlayerStatsWrite,
 } from './store'
 import { __resetOutboxSyncForTests, retryOutboxSync, syncOutbox } from './sync'
@@ -205,9 +206,8 @@ describe('stale_revision outbox handling', () => {
         await Promise.resolve()
       }
       expect(findSetPlayerStatsWrite('p1', 's1')?.status).toBe('syncing')
-      // Fake timers freeze Date; move it so a mid-flight change gets a new
-      // updatedAt, as it would in a real browser.
-      vi.setSystemTime(Date.now() + 1_000)
+      // Fake timers freeze Date, so every mid-flight change below lands in the
+      // same millisecond as the send. Change detection must still see it.
       return { promise }
     }
 
@@ -332,6 +332,45 @@ describe('stale_revision outbox handling', () => {
       expect(fetchSetStatsBatch).toHaveBeenCalledTimes(1)
     })
 
+    it('keeps a write recreated under the same key mid-sync (same version, new id)', async () => {
+      const fetch = deferFetch()
+      await upsertSetPlayerStatsWrite(queuedEdit)
+      const { promise: sync } = await startSync()
+
+      // A direct save covers every row (write removed), then a new edit for
+      // the same player/season is queued: same dedupe key, version 0 again.
+      await removeSupersededSetPlayerStatsRows(queuedEdit)
+      const recreated = { ...queuedEdit, stats: [{ dungeonId: 'd3', deaths: 1, yeets: 1 }] }
+      await upsertSetPlayerStatsWrite(recreated)
+      fetch.resolve([])
+      await finish(sync)
+
+      const write = findSetPlayerStatsWrite('p1', 's1')
+      expect(write?.payload).toEqual(recreated)
+    })
+
+    it('sends the latest payload when a write changes while an earlier one syncs', async () => {
+      const fetch = deferFetch()
+      fetchSetStatsBatch.mockResolvedValue([])
+      await upsertSetPlayerStatsWrite(queuedEdit)
+      const second = { ...queuedEdit, playerId: 'p2' }
+      await upsertSetPlayerStatsWrite(second)
+      const { promise: sync } = await startSync()
+
+      // p2 sits in the running loop's snapshot; edit it before its turn.
+      const edited = { ...second, stats: [{ dungeonId: 'd1', deaths: 9, yeets: 9 }] }
+      await upsertSetPlayerStatsWrite(edited)
+      fetch.resolve([])
+      await finish(sync)
+
+      expect(fetchSetStatsBatch).toHaveBeenCalledTimes(2)
+      expect(fetchSetStatsBatch).toHaveBeenLastCalledWith({
+        ...second,
+        stats: [{ dungeonId: 'd1', deaths: 9, yeets: 9, expectedRevision: 4 }],
+      })
+      expect(getOutboxWrites()).toHaveLength(0)
+    })
+
     it('sends a write queued while a sync loop is already running', async () => {
       const fetch = deferFetch()
       fetchSetStatsBatch.mockResolvedValue([])
@@ -346,6 +385,51 @@ describe('stale_revision outbox handling', () => {
       await joined
 
       expect(fetchSetStatsBatch).toHaveBeenLastCalledWith(other)
+      expect(getOutboxWrites()).toHaveLength(0)
+    })
+  })
+
+  describe('write version', () => {
+    it('bumps on content changes but not on sync bookkeeping', async () => {
+      const created = await upsertSetPlayerStatsWrite(queuedEdit)
+      expect(created?.version).toBe(0)
+
+      await upsertSetPlayerStatsWrite({
+        ...queuedEdit,
+        stats: [{ dungeonId: 'd2', deaths: 1, yeets: 0 }],
+      })
+      expect(findSetPlayerStatsWrite('p1', 's1')?.version).toBe(1)
+
+      await updateWrite(created?.id ?? '', { status: 'syncing', attempts: 2, lastError: 'x' })
+      expect(findSetPlayerStatsWrite('p1', 's1')?.version).toBe(1)
+    })
+
+    it('syncs and removes a legacy write persisted without a version', async () => {
+      fetchSetStatsBatch.mockResolvedValue([])
+      __resetWriteOutboxStoreForTests(
+        [
+          {
+            id: 'legacy',
+            type: 'set-player-stats',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+            attempts: 0,
+            status: 'pending',
+            authScope: 'test-token',
+            dedupeKey: 'set-player-stats:p1:s1',
+            payload: {
+              playerId: 'p1',
+              seasonId: 's1',
+              stats: [{ dungeonId: 'd1', deaths: 1, yeets: 0 }],
+            },
+          },
+        ],
+        { keepInMemory: true },
+      )
+
+      await runSync()
+
+      expect(fetchSetStatsBatch).toHaveBeenCalledTimes(1)
       expect(getOutboxWrites()).toHaveLength(0)
     })
   })

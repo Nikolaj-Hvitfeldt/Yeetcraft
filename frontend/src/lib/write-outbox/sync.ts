@@ -10,6 +10,7 @@ import { writeHandlers } from './handlers'
 import { invalidateSetPlayerStatsQueries } from './reconcile-queries'
 import {
   findWriteByDedupeKey,
+  findWriteById,
   getOutboxWrites,
   initWriteOutboxStore,
   removeWriteByDedupeKey,
@@ -18,7 +19,7 @@ import {
   resetWriteForManualRetry,
   updateWrite,
 } from './store'
-import type { PendingWrite } from './types'
+import { getWriteVersion, type PendingWrite } from './types'
 
 export const MAX_AUTO_SYNC_ATTEMPTS = 5
 export const OUTBOX_SYNC_LOCK_NAME = 'yeetcraft-outbox-sync'
@@ -104,22 +105,35 @@ async function runWithOptionalLock(task: () => Promise<void>): Promise<void> {
   await task()
 }
 
-async function releaseStaleSyncingWrite(
-  write: PendingWrite,
-  syncedUpdatedAt: string,
-): Promise<void> {
+/**
+ * True when `current` is not the exact content that was sent: a different
+ * write now holds the dedupe key (removed and recreated), or its version
+ * moved. A counter, unlike a millisecond timestamp, can't miss an edit made
+ * in the same millisecond the sync started.
+ */
+function changedSinceSend(current: PendingWrite, sent: PendingWrite, sentVersion: number): boolean {
+  return current.id !== sent.id || getWriteVersion(current) !== sentVersion
+}
+
+async function releaseStaleSyncingWrite(write: PendingWrite, sentVersion: number): Promise<void> {
   const current = findWriteByDedupeKey(write.dedupeKey)
   if (!current || current.id !== write.id || current.status !== 'syncing') return
-  if (current.updatedAt !== syncedUpdatedAt) {
+  if (changedSinceSend(current, write, sentVersion)) {
     await updateWrite(current.id, { status: 'pending' })
   }
 }
 
 async function processWrite(
   queryClient: QueryClient,
-  write: PendingWrite,
+  queued: PendingWrite,
   generation: number,
 ): Promise<void> {
+  // The loop's list is a snapshot from when the loop started, and earlier
+  // writes may have taken a while (requests, backoff). Send what is queued
+  // now, so an edit made in between is neither sent stale nor masked.
+  const write = findWriteById(queued.id)
+  if (!write) return
+
   const eligibility = shouldAttemptWrite(write)
   if (!eligibility.attempt) {
     if (eligibility.reason && write.status === 'pending' && !eligibility.stayPending) {
@@ -131,22 +145,22 @@ async function processWrite(
     return
   }
 
-  const syncedUpdatedAt = write.updatedAt
-  await updateWrite(write.id, { status: 'syncing', updatedAt: syncedUpdatedAt })
+  const sentVersion = getWriteVersion(write)
+  await updateWrite(write.id, { status: 'syncing' })
 
   try {
     const handler = writeHandlers[write.type]
     const savedRows = await handler(write)
 
     if (generation !== syncGeneration) {
-      await releaseStaleSyncingWrite(write, syncedUpdatedAt)
+      await releaseStaleSyncingWrite(write, sentVersion)
       return
     }
 
     const current = findWriteByDedupeKey(write.dedupeKey)
     if (!current) return
 
-    if (current.updatedAt !== syncedUpdatedAt) {
+    if (changedSinceSend(current, write, sentVersion)) {
       // Edited mid-flight: keep only what the server has not applied yet,
       // never resend the rows it just accepted, and never lift a conflict.
       if (current.type === 'set-player-stats' && write.type === 'set-player-stats') {
@@ -163,7 +177,7 @@ async function processWrite(
     }
   } catch (error) {
     if (generation !== syncGeneration) {
-      await releaseStaleSyncingWrite(write, syncedUpdatedAt)
+      await releaseStaleSyncingWrite(write, sentVersion)
       return
     }
 
@@ -188,7 +202,7 @@ async function processWrite(
       return
     }
 
-    if (!current || current.updatedAt !== syncedUpdatedAt) {
+    if (!current || changedSinceSend(current, write, sentVersion)) {
       if (current?.status === 'syncing') {
         await updateWrite(current.id, { status: 'pending' })
       }

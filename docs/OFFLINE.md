@@ -92,6 +92,15 @@ against a backend without revision support: no revision on reads means no
 - **Direct saves.** A successful online save removes only the dungeons it
   covered from a queued write, so queued edits for other dungeons, including
   ones in conflict, are not dropped.
+- **Edits during a sync.** Each write has a `version` counter. Every payload
+  or user-driven status change increments it; sync bookkeeping does not.
+  A sync detects that a write changed while its request was in flight by
+  comparing the write id and `version`, not `updatedAt`, so an edit in the
+  same millisecond is still seen. Rows the server accepted are dropped, newer
+  rows stay queued, and a `conflict` is never lifted. Each write is re-read
+  just before sending, so an edit made while earlier writes were syncing is
+  not sent stale. Writes persisted before `version` existed count as
+  version 0.
 
 Code: `lib/write-outbox/sync.ts` (stale to `conflict`),
 `lib/write-outbox/resolve-conflict.ts` (re-apply / discard),

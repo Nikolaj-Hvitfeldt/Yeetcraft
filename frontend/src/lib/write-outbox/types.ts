@@ -20,7 +20,16 @@ export type WriteType = 'set-player-stats'
 type PendingWriteBase = {
   id: string
   createdAt: string
+  /** Wall-clock time of the last change. Display only; not for change detection. */
   updatedAt: string
+  /**
+   * Content version, bumped by every payload or user-driven status change
+   * (never by sync bookkeeping). Sync compares it to detect a write that
+   * changed while its request was in flight; a counter can't collide the way
+   * two edits in the same millisecond can. Missing on writes persisted before
+   * this field; read it with `getWriteVersion`.
+   */
+  version?: number
   attempts: number
   status: WriteStatus
   lastError?: string
@@ -38,6 +47,10 @@ export type PendingWrite = SetPlayerStatsWrite
 export type OutboxSnapshot = {
   version: 1
   writes: PendingWrite[]
+}
+
+export function getWriteVersion(write: Pick<PendingWrite, 'version'>): number {
+  return write.version ?? 0
 }
 
 export function buildSetPlayerStatsDedupeKey(playerId: string, seasonId: string): string {

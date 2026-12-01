@@ -5,6 +5,7 @@ import { mergeSetPlayerStatsPayload } from './merge'
 import { loadOutboxSnapshot, persistOutboxSnapshot } from './storage'
 import {
   getSetPlayerStatsDedupeKey,
+  getWriteVersion,
   OPTIMISTIC_WRITE_STATUSES,
   type PendingWrite,
   type SetPlayerStatsWrite,
@@ -12,6 +13,13 @@ import {
 } from './types'
 
 type OutboxListener = (writes: readonly PendingWrite[]) => void
+
+/** Fields for a content change: new timestamp and the next version. */
+function touched(
+  write: Pick<PendingWrite, 'version'>,
+): Pick<PendingWrite, 'updatedAt' | 'version'> {
+  return { updatedAt: new Date().toISOString(), version: getWriteVersion(write) + 1 }
+}
 
 let writesCache: PendingWrite[] = []
 let initPromise: Promise<void> | null = null
@@ -131,6 +139,7 @@ async function upsertSetPlayerStatsWriteWithStatus(
       type: 'set-player-stats',
       createdAt: now,
       updatedAt: now,
+      version: 0,
       attempts: 0,
       status: next.status,
       lastError: next.status === 'conflict' ? next.lastError : undefined,
@@ -152,7 +161,7 @@ async function upsertSetPlayerStatsWriteWithStatus(
 
   const updated: SetPlayerStatsWrite = {
     ...existing,
-    updatedAt: now,
+    ...touched(existing),
     status: staysInConflict ? 'conflict' : 'pending',
     lastError:
       next.status === 'conflict'
@@ -183,7 +192,7 @@ export async function removeSupersededSetPlayerStatsRows(
   const dedupeKey = getSetPlayerStatsDedupeKey(request)
   const existing = writesCache.find((write) => write.dedupeKey === dedupeKey)
   if (!existing || existing.type !== 'set-player-stats') return
-  // Also applies while the write is `syncing`: bumping updatedAt makes the
+  // Also applies while the write is `syncing`: bumping the version makes the
   // in-flight sync settle against the trimmed payload, so a failed sync can
   // never resend an older row over this newer save.
 
@@ -201,7 +210,7 @@ export async function removeSupersededSetPlayerStatsRows(
     write.id === existing.id
       ? {
           ...existing,
-          updatedAt: new Date().toISOString(),
+          ...touched(existing),
           payload: { ...existing.payload, stats: remaining },
         }
       : write,
@@ -267,8 +276,8 @@ export async function settleSetPlayerStatsWriteAfterSync(
     write.id === writeId
       ? {
           ...target,
+          ...touched(target),
           status,
-          updatedAt: new Date().toISOString(),
           payload: { ...target.payload, stats },
         }
       : write,
@@ -293,11 +302,11 @@ export async function requeueConflictedWrite(
     write.id === writeId
       ? {
           ...target,
+          ...touched(target),
           payload,
           status: 'pending' satisfies WriteStatus,
           attempts: 0,
           lastError: undefined,
-          updatedAt: new Date().toISOString(),
         }
       : write,
   )
@@ -305,9 +314,13 @@ export async function requeueConflictedWrite(
   return true
 }
 
+/**
+ * Sync bookkeeping (status, attempts, lastError). Does not bump `version`:
+ * these updates are not content changes and must not look like one.
+ */
 export async function updateWrite(
   id: string,
-  patch: Partial<Pick<PendingWrite, 'status' | 'attempts' | 'lastError' | 'updatedAt'>>,
+  patch: Partial<Pick<PendingWrite, 'status' | 'attempts' | 'lastError'>>,
 ): Promise<void> {
   await initWriteOutboxStore()
   writesCache = writesCache.map((write) =>
@@ -315,7 +328,7 @@ export async function updateWrite(
       ? {
           ...write,
           ...patch,
-          updatedAt: patch.updatedAt ?? new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
         }
       : write,
   )
@@ -331,10 +344,10 @@ export async function resetWriteForManualRetry(writeId: string): Promise<boolean
     write.id === writeId
       ? {
           ...write,
+          ...touched(write),
           status: 'pending' satisfies WriteStatus,
           attempts: 0,
           lastError: undefined,
-          updatedAt: new Date().toISOString(),
         }
       : write,
   )
@@ -348,10 +361,10 @@ export async function resetFailedWritesForManualRetry(): Promise<void> {
     write.status === 'failed'
       ? {
           ...write,
+          ...touched(write),
           status: 'pending' satisfies WriteStatus,
           attempts: 0,
           lastError: undefined,
-          updatedAt: new Date().toISOString(),
         }
       : write,
   )
