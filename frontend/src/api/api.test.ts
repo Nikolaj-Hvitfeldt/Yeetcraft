@@ -100,6 +100,14 @@ describe('PATCH /api/stats/batch revision handling', () => {
     ['error string (Go WriteError)', { error: 'stale_revision', message: 'Stale.' }],
     ['top-level code', { code: 'stale_revision', message: 'Stale.' }],
     ['companion envelope', { error: { code: 'stale_revision', message: 'Stale.' } }],
+    [
+      'backend StaleRevisionResponse (handler/stats.go)',
+      {
+        error: 'stale_revision',
+        message: 'One or more stats were changed on the server since they were loaded.',
+        conflicts: [{ dungeonId: 'd1', expectedRevision: 4, currentRevision: 5 }],
+      },
+    ],
   ])('maps a 409 with %s to a non-retryable stale revision error', async (_label, body) => {
     vi.mocked(fetchWithTimeout).mockResolvedValueOnce(
       new Response(JSON.stringify(body), { status: 409 }),
