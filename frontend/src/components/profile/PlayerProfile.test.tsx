@@ -203,3 +203,45 @@ describe('PlayerProfile character tags', () => {
     expect(screen.getAllByText('Guest').length).toBeGreaterThan(1)
   })
 })
+
+describe('PlayerProfile invalid editor link', () => {
+  beforeEach(() => {
+    vi.mocked(useSeasonId).mockReturnValue({
+      seasons: [season],
+      isPendingSeasons: false,
+      isSeasonReady: true,
+      selectedSeasonId: season.id,
+      selectedSeason: season,
+      setSeasonId: vi.fn(),
+      homePath: '/midnight-season-1',
+    })
+    vi.mocked(useSeasonLeaders).mockReturnValue({ data: undefined } as never)
+    vi.mocked(usePlayerProfileEdit).mockReturnValue(editState)
+    vi.mocked(usePlayerRoster).mockReturnValue({ data: undefined } as never)
+    vi.mocked(usePlayerStatsBySlug).mockReturnValue({
+      data: playerStatsFor('p-seb', 'Seb'),
+      isPending: false,
+      isFetching: false,
+      isFetched: true,
+      error: null,
+      failureCount: 0,
+      refetch: vi.fn(),
+    } as never)
+  })
+
+  it('explains that the editor link was rejected', () => {
+    localStorage.setItem('yeetcraft_token_rejected', '1')
+
+    renderProfile('seb')
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'This editor link is no longer valid. Ask for a new one.',
+    )
+  })
+
+  it('shows no editor-link message to visitors whose key was never rejected', () => {
+    renderProfile('seb')
+
+    expect(screen.queryByText(/editor link is no longer valid/i)).not.toBeInTheDocument()
+  })
+})

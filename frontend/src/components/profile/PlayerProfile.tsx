@@ -12,6 +12,7 @@ import {
   useWriteAccess,
 } from '../../hooks'
 import { usePageConnection } from '../../hooks/usePageConnectionState'
+import { INVALID_EDITOR_LINK_MESSAGE, useAccessLinkRejected } from '../../hooks/useWriteAccess'
 import { useSetPlayerStatsOutboxStatus } from '../../hooks/useWriteOutboxStatus'
 import { hasRecoverableQueryError } from '../../lib/query-defaults'
 import { retryOutboxSync } from '../../lib/write-outbox/sync'
@@ -63,6 +64,7 @@ export function PlayerProfile() {
   const { data: playerRoster } = usePlayerRoster()
 
   const canWrite = useWriteAccess()
+  const linkRejected = useAccessLinkRejected()
 
   const {
     breakdownMode,
@@ -266,6 +268,15 @@ export function PlayerProfile() {
                 nemesis.dungeon,
               )}
             />
+          ) : null}
+
+          {!canWrite && linkRejected ? (
+            <p
+              role="status"
+              className="rounded-md border border-border-subtle bg-surface-base px-lg py-md text-sm text-text-secondary"
+            >
+              {INVALID_EDITOR_LINK_MESSAGE}
+            </p>
           ) : null}
 
           <DungeonBreakdownSection

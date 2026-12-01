@@ -115,7 +115,11 @@ different IDs for the same death and the server counts it twice.
 - **Browser writes and editor reads:** shared secret (`API_KEY`) on `PATCH /api/stats/batch`, `POST /api/death-events/{eventId}/corrections`, and every `/api/death-events` / `/api/review-items` route (reads included: GUIDs and correction audit are editor data)
 - **Companion ingest:** separate `COMPANION_API_KEY` on `POST /api/companion/v1/deaths/batch` only, behind a route rate limit. The keys are not interchangeable
 - **Fail-closed:** missing `API_KEY` or one shorter than 32 characters → 503 on browser writes and review routes; missing `COMPANION_API_KEY` → 503 `companion_api_unconfigured` on ingest only
-- **Frontend unlock:** `?token=` → `localStorage` → `X-API-Key` header
+- **Frontend unlock:** `#token=` link → `localStorage` → `X-API-Key` header
+  - The key rides in the URL **fragment**, which browsers never send to the server, so it stays out of hosting and proxy logs. Legacy `?token=` links are still read during the transition; share only `#token=` links. Both are stripped from the address bar before anything else runs (also when storage is blocked), and `<meta name="referrer" content="strict-origin-when-cross-origin">` keeps cross-site referrers to the origin.
+  - A link key is adopted automatically only when no key is stored or it equals the stored one. A different key shows an in-page prompt ("Use new link" / "Keep current") and warns when queued edits were saved under the current key, so a stray link cannot silently swap keys.
+  - On a 401 the client clears the stored key only if it is the key that request sent, and records the rejection. The Review page and profile then say "This editor link is no longer valid. Ask for a new one." Opening a new valid link clears that state.
+  - Write access follows other tabs through the `storage` event. When `localStorage` is blocked the key is kept in memory for the tab.
 
 Details: [API.md](./API.md).
 
@@ -186,7 +190,7 @@ flowchart LR
 - Resolution reuses `prepareIngestState` / `plan` / `writeIngestPlan` from
   ingest, so a held event is accepted under exactly the rules a fresh upload
   would face. Nothing creates players, characters, or dungeons.
-- The `/review` page is editor-only (`?token=` unlock). Reclassification is a
+- The `/review` page is editor-only (`#token=` editor link unlock). Reclassification is a
   `correct-death-event` outbox write ([OFFLINE.md](./OFFLINE.md)). Mapping
   fixes are online-only mutations. Review queries are never persisted.
 - Routes and decisions: [API.md](./API.md#website-review-phase-5).

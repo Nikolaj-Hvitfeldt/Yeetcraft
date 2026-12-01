@@ -35,7 +35,7 @@ test.describe('phone layout', () => {
     const { writeToken } = requireE2EEnvironment()
 
     await page.goto(buildTokenUnlockPath('/review', writeToken))
-    await expect(page).not.toHaveURL(/[?&]token=/)
+    await expect(page).not.toHaveURL(/token=/)
     const deathsTab = page.getByRole('tab', { name: 'Recent deaths' })
     const heldTab = page.getByRole('tab', { name: /Held uploads/ })
     await expect(deathsTab).toHaveAttribute('aria-selected', 'true')

@@ -72,7 +72,9 @@ Copy `frontend/.env.example` to `.env` if you need to override the API base URL.
 
 ### Write unlock (local)
 
-Open any page with `?token=<same value as API_KEY>`. The frontend stores the token and strips it from the URL. Public browsing needs no token.
+Open any page with `#token=<same value as API_KEY>`, for example `http://localhost:5173/#token=<API_KEY>`. The frontend stores the token and strips it from the URL. The key is in the fragment so it never reaches the server or its logs. Old `?token=` links still work for now, but share `#token=` links. Public browsing needs no token.
+
+If a device already has a different key saved, the page asks before replacing it. When the server rejects a key (for example after `API_KEY` is rotated), the Review page and profiles say the editor link is no longer valid; send editors a new `#token=` link.
 
 ## Test database and E2E
 

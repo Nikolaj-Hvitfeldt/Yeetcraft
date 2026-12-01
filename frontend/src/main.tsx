@@ -3,7 +3,9 @@ import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { QueryClient } from '@tanstack/react-query'
 import { App } from './App'
+import { EditorLinkPrompt } from './components/EditorLinkPrompt'
 import { QueryAppProviders } from './components/QueryAppProviders'
+import { RootErrorBoundary } from './components/RootErrorBoundary'
 import { captureTokenFromUrl } from './utils/token'
 import {
   queryRetryDelay,
@@ -43,10 +45,13 @@ const queryClient = new QueryClient({
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <QueryAppProviders client={queryClient}>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
-    </QueryAppProviders>
+    <RootErrorBoundary>
+      <QueryAppProviders client={queryClient}>
+        <BrowserRouter>
+          <App />
+        </BrowserRouter>
+        <EditorLinkPrompt />
+      </QueryAppProviders>
+    </RootErrorBoundary>
   </React.StrictMode>,
 )

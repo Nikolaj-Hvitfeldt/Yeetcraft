@@ -190,7 +190,7 @@ Open **http://localhost:3000** (`/api` proxies to **:8080**).
 | `CORS_ALLOWED_ORIGINS` | Browser origins for the API |
 | `VITE_API_BASE_URL` | Optional; unset uses same-origin `/api` |
 
-Unlock editing with `?token=<API_KEY>` on any page URL. Full env and Supabase notes: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Unlock editing with `#token=<API_KEY>` on any page URL (for example `https://<site>/#token=<API_KEY>`). The key stays in the URL fragment, so it never reaches the server or hosting logs. Old `?token=` links still work during the transition; share `#token=` links from now on. Full env and Supabase notes: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Project structure
 

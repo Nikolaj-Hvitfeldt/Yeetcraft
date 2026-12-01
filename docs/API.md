@@ -68,7 +68,7 @@ Empty `seasonId` on optional query params resolves to the current season (`is_cu
 (generate one with `openssl rand -hex 32`), the same rule as `COMPANION_API_KEY`.
 
 - An empty, missing, or shorter `API_KEY` does **not** open writes — the server returns **503** on every `API_KEY` route (fail-closed) and logs a warning at startup. Failed attempts are not rate limited, so the key length is what makes guessing infeasible.
-- The frontend unlocks editing via `?token=` on page URLs (stored in `localStorage`, then stripped from the URL).
+- The frontend unlocks editing via `#token=` in the page URL fragment (never sent to the server), stored in `localStorage` and stripped from the URL. Legacy `?token=` page links are still read during the transition. See [ARCHITECTURE.md](./ARCHITECTURE.md#auth-model).
 - `PATCH` requests send `X-API-Key`. The backend also accepts `Authorization: Bearer <token>` (scheme matched case-insensitively). A non-empty Bearer token takes precedence over `X-API-Key`; an empty Bearer token or another scheme falls back to `X-API-Key`.
 - Query `?token=` on **API** routes is **not** supported.
 - Token comparison uses constant-time equality of SHA-256 digests, so timing reveals neither the key nor its length.
