@@ -401,11 +401,7 @@ func (statsRepository StatsRepository) ListDungeonLeaderboard(ctx context.Contex
 	}, nil
 }
 
-func (statsRepository StatsRepository) ListDungeonMistakeLeaders(ctx context.Context, seasonID string) ([]DungeonMistakeLeader, error) {
-	if statsRepository.pool == nil {
-		return nil, ErrDatabaseNotConfigured
-	}
-
+func (statsRepository StatsRepository) listDungeonMistakeLeaders(ctx context.Context, seasonID string) ([]DungeonMistakeLeader, error) {
 	const query = `
 		with ranked as (
 			select
