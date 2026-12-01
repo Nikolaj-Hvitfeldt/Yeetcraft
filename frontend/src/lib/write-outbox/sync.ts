@@ -14,6 +14,7 @@ import {
   initWriteOutboxStore,
   removeWriteByDedupeKey,
   resetFailedWritesForManualRetry,
+  settleSetPlayerStatsWriteAfterSync,
   resetWriteForManualRetry,
   updateWrite,
 } from './store'
@@ -27,6 +28,7 @@ const MAX_RETRY_DELAY_MS = 30_000
 
 let activeSync: Promise<void> | null = null
 let syncGeneration = 0
+let rerunRequested = false
 
 function getRetryDelayMs(attempts: number): number {
   return Math.min(MAX_RETRY_DELAY_MS, BASE_RETRY_DELAY_MS * 2 ** attempts)
@@ -145,8 +147,11 @@ async function processWrite(
     if (!current) return
 
     if (current.updatedAt !== syncedUpdatedAt) {
-      if (current.status !== 'failed') {
-        await updateWrite(current.id, { status: 'pending' })
+      // Edited mid-flight: keep only what the server has not applied yet,
+      // never resend the rows it just accepted, and never lift a conflict.
+      if (current.type === 'set-player-stats' && write.type === 'set-player-stats') {
+        await settleSetPlayerStatsWriteAfterSync(current.id, write.payload, savedRows)
+        applyStatRowRevisionsToCache(queryClient, write.payload, savedRows)
       }
       return
     }
@@ -163,26 +168,29 @@ async function processWrite(
     }
 
     const current = findWriteByDedupeKey(write.dedupeKey)
-    if (!current || current.updatedAt !== syncedUpdatedAt) {
-      if (current?.status === 'syncing') {
-        await updateWrite(current.id, { status: 'pending' })
-      }
-      return
-    }
-
     const message = getUserFacingErrorMessage(error)
     const nextAttempts = write.attempts + 1
 
-    if (isStaleRevisionError(error)) {
+    // Checked before the "changed during sync" branch: the server rejected the
+    // whole batch as stale, and rows merged in mid-flight keep the same stale
+    // baseline, so the write must not go back to pending for a blind resend.
+    if (current && isStaleRevisionError(error)) {
       // Keep the payload for review; drop the optimistic overlay by
       // refetching so the user sees the newer server totals.
-      await updateWrite(write.id, {
+      await updateWrite(current.id, {
         status: 'conflict',
         attempts: nextAttempts,
         lastError: message,
       })
-      if (write.type === 'set-player-stats') {
-        await invalidateSetPlayerStatsQueries(queryClient, write.payload)
+      if (current.type === 'set-player-stats') {
+        await invalidateSetPlayerStatsQueries(queryClient, current.payload)
+      }
+      return
+    }
+
+    if (!current || current.updatedAt !== syncedUpdatedAt) {
+      if (current?.status === 'syncing') {
+        await updateWrite(current.id, { status: 'pending' })
       }
       return
     }
@@ -228,13 +236,20 @@ async function runSyncLoop(queryClient: QueryClient, generation: number): Promis
 
 export async function syncOutbox(queryClient: QueryClient): Promise<void> {
   if (activeSync) {
+    // The active loop took its pending list before this call, so a write
+    // queued since (a new edit, a re-applied conflict) would be missed.
+    // Ask the loop to run again before it settles.
+    rerunRequested = true
     return activeSync
   }
 
   const generation = ++syncGeneration
 
   activeSync = runWithOptionalLock(async () => {
-    await runSyncLoop(queryClient, generation)
+    do {
+      rerunRequested = false
+      await runSyncLoop(queryClient, generation)
+    } while (rerunRequested && generation === syncGeneration)
   }).finally(() => {
     activeSync = null
   })
@@ -254,6 +269,7 @@ export async function retryOutboxSync(queryClient: QueryClient, writeId?: string
 export function __resetOutboxSyncForTests(): void {
   activeSync = null
   syncGeneration = 0
+  rerunRequested = false
 }
 
 export async function __processWriteForTests(

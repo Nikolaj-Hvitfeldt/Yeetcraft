@@ -100,6 +100,40 @@ describe('useSetPlayerStats revision handling (ADR 002)', () => {
     expect(cachedDungeon(queryClient)?.deaths).toBe(1)
   })
 
+  it('rolls back optimistic totals when a retryable failure joins a write in conflict', async () => {
+    await recordSetPlayerStatsConflict(
+      {
+        playerId: 'p1',
+        seasonId: 's1',
+        stats: [{ dungeonId: 'd9', deaths: 7, yeets: 7, expectedRevision: 1 }],
+      },
+      STALE_REVISION_MESSAGE,
+    )
+    fetchSetStatsBatch.mockRejectedValue(new ApiError('network', 'Failed to fetch'))
+    const { queryClient, result } = setup()
+
+    await act(async () => {
+      await result.current.mutateAsync(request).catch(() => undefined)
+    })
+
+    expect(cachedDungeon(queryClient)?.deaths).toBe(1)
+    const write = findSetPlayerStatsWrite('p1', 's1')
+    expect(write?.status).toBe('conflict')
+    expect(write?.payload.stats).toContainEqual(request.stats[0])
+  })
+
+  it('keeps optimistic totals when a retryable failure is queued normally', async () => {
+    fetchSetStatsBatch.mockRejectedValue(new ApiError('network', 'Failed to fetch'))
+    const { queryClient, result } = setup()
+
+    await act(async () => {
+      await result.current.mutateAsync(request).catch(() => undefined)
+    })
+
+    expect(cachedDungeon(queryClient)?.deaths).toBe(2)
+    expect(findSetPlayerStatsWrite('p1', 's1')?.status).not.toBe('conflict')
+  })
+
   it('stores returned revisions and keeps unrelated conflicted rows after a direct save', async () => {
     await recordSetPlayerStatsConflict(
       {

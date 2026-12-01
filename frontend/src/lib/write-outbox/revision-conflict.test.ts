@@ -19,6 +19,7 @@ import {
   upsertSetPlayerStatsWrite,
 } from './store'
 import { __resetOutboxSyncForTests, retryOutboxSync, syncOutbox } from './sync'
+import { enqueueSetPlayerStatsWrite } from './enqueue'
 import type { SetPlayerStatsBatchRequest } from './types'
 
 const fetchSetStatsBatch = vi.fn()
@@ -176,6 +177,175 @@ describe('stale_revision outbox handling', () => {
         queryKeys.playerStats('p1', 's1'),
       )
       expect(cached?.dungeons[0]?.revision).toBe(5)
+      expect(getOutboxWrites()).toHaveLength(0)
+    })
+  })
+
+  describe('writes that change while a sync is in flight', () => {
+    function deferFetch() {
+      let resolve!: (rows: unknown[]) => void
+      let reject!: (error: unknown) => void
+      fetchSetStatsBatch.mockImplementationOnce(
+        () =>
+          new Promise((res, rej) => {
+            resolve = res
+            reject = rej
+          }),
+      )
+      return {
+        resolve: (rows: unknown[]) => resolve(rows),
+        reject: (error: unknown) => reject(error),
+      }
+    }
+
+    async function startSync() {
+      const promise = syncOutbox(queryClient)
+      for (let tick = 0; tick < 50; tick += 1) {
+        if (findSetPlayerStatsWrite('p1', 's1')?.status === 'syncing') break
+        await Promise.resolve()
+      }
+      expect(findSetPlayerStatsWrite('p1', 's1')?.status).toBe('syncing')
+      // Fake timers freeze Date; move it so a mid-flight change gets a new
+      // updatedAt, as it would in a real browser.
+      vi.setSystemTime(Date.now() + 1_000)
+      return { promise }
+    }
+
+    async function finish(promise: Promise<void>) {
+      await vi.runAllTimersAsync()
+      await promise
+    }
+
+    beforeEach(() => {
+      vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue()
+    })
+
+    it('never resends an older row after a direct save covered it mid-sync', async () => {
+      const fetch = deferFetch()
+      fetchSetStatsBatch.mockResolvedValue([])
+      await upsertSetPlayerStatsWrite({
+        playerId: 'p1',
+        seasonId: 's1',
+        stats: [
+          { dungeonId: 'd1', deaths: 3, yeets: 0, expectedRevision: 4 },
+          { dungeonId: 'd2', deaths: 1, yeets: 0, expectedRevision: 2 },
+        ],
+      })
+      const { promise: sync } = await startSync()
+
+      // Online save of d1 = 5 succeeds while the queued d1 = 3 is in flight.
+      await removeSupersededSetPlayerStatsRows({
+        playerId: 'p1',
+        seasonId: 's1',
+        stats: [{ dungeonId: 'd1', deaths: 5, yeets: 0, expectedRevision: 4 }],
+      })
+      fetch.reject(new ApiError('network', 'Failed to fetch'))
+      await finish(sync)
+
+      expect(findSetPlayerStatsWrite('p1', 's1')?.status).toBe('pending')
+      await runSync()
+
+      expect(fetchSetStatsBatch).toHaveBeenCalledTimes(2)
+      expect(fetchSetStatsBatch).toHaveBeenLastCalledWith({
+        playerId: 'p1',
+        seasonId: 's1',
+        stats: [{ dungeonId: 'd2', deaths: 1, yeets: 0, expectedRevision: 2 }],
+      })
+    })
+
+    it('drops rows the server accepted and rebases rows edited on top of them', async () => {
+      const fetch = deferFetch()
+      fetchSetStatsBatch.mockResolvedValue([])
+      await upsertSetPlayerStatsWrite({
+        playerId: 'p1',
+        seasonId: 's1',
+        stats: [{ dungeonId: 'd1', deaths: 3, yeets: 0, expectedRevision: 4 }],
+      })
+      const { promise: sync } = await startSync()
+
+      // Same path as a real retryable save: queue, then ask for a sync.
+      await enqueueSetPlayerStatsWrite(queryClient, {
+        playerId: 'p1',
+        seasonId: 's1',
+        stats: [{ dungeonId: 'd1', deaths: 6, yeets: 0, expectedRevision: 4 }],
+      })
+      fetch.resolve([
+        {
+          playerId: 'p1',
+          seasonId: 's1',
+          dungeonId: 'd1',
+          deaths: 3,
+          yeets: 0,
+          totalMistakes: 3,
+          revision: 5,
+        },
+      ])
+      await finish(sync)
+
+      // The rerun sends the newer value on top of the revision just saved.
+      expect(fetchSetStatsBatch).toHaveBeenLastCalledWith({
+        playerId: 'p1',
+        seasonId: 's1',
+        stats: [{ dungeonId: 'd1', deaths: 6, yeets: 0, expectedRevision: 5 }],
+      })
+      expect(getOutboxWrites()).toHaveLength(0)
+    })
+
+    it('keeps a conflict recorded mid-sync instead of making it pending', async () => {
+      const fetch = deferFetch()
+      await upsertSetPlayerStatsWrite(queuedEdit)
+      const { promise: sync } = await startSync()
+
+      await recordSetPlayerStatsConflict(
+        {
+          playerId: 'p1',
+          seasonId: 's1',
+          stats: [{ dungeonId: 'd2', deaths: 2, yeets: 2, expectedRevision: 1 }],
+        },
+        STALE_REVISION_MESSAGE,
+      )
+      fetch.resolve([])
+      await finish(sync)
+
+      const write = findSetPlayerStatsWrite('p1', 's1')
+      expect(write?.status).toBe('conflict')
+      expect(write?.payload.stats).toEqual([
+        { dungeonId: 'd2', deaths: 2, yeets: 2, expectedRevision: 1 },
+      ])
+      expect(fetchSetStatsBatch).toHaveBeenCalledTimes(1)
+    })
+
+    it('parks a write in conflict on a stale 409 even if it changed mid-sync', async () => {
+      const fetch = deferFetch()
+      await upsertSetPlayerStatsWrite(queuedEdit)
+      const { promise: sync } = await startSync()
+
+      await upsertSetPlayerStatsWrite({
+        playerId: 'p1',
+        seasonId: 's1',
+        stats: [{ dungeonId: 'd2', deaths: 1, yeets: 1, expectedRevision: 2 }],
+      })
+      fetch.reject(staleRevisionError())
+      await finish(sync)
+
+      expect(findSetPlayerStatsWrite('p1', 's1')?.status).toBe('conflict')
+      expect(fetchSetStatsBatch).toHaveBeenCalledTimes(1)
+    })
+
+    it('sends a write queued while a sync loop is already running', async () => {
+      const fetch = deferFetch()
+      fetchSetStatsBatch.mockResolvedValue([])
+      await upsertSetPlayerStatsWrite(queuedEdit)
+      const { promise: sync } = await startSync()
+
+      const other = { ...queuedEdit, playerId: 'p2' }
+      await upsertSetPlayerStatsWrite(other)
+      const joined = syncOutbox(queryClient)
+      fetch.resolve([])
+      await finish(sync)
+      await joined
+
+      expect(fetchSetStatsBatch).toHaveBeenLastCalledWith(other)
       expect(getOutboxWrites()).toHaveLength(0)
     })
   })

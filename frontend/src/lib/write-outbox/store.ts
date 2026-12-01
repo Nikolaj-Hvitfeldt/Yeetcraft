@@ -1,3 +1,4 @@
+import type { StatRow } from '../../api/types'
 import type { SetPlayerStatsBatchRequest } from './types'
 import { getAccessToken } from '../../utils/token'
 import { mergeSetPlayerStatsPayload } from './merge'
@@ -182,10 +183,9 @@ export async function removeSupersededSetPlayerStatsRows(
   const dedupeKey = getSetPlayerStatsDedupeKey(request)
   const existing = writesCache.find((write) => write.dedupeKey === dedupeKey)
   if (!existing || existing.type !== 'set-player-stats') return
-  // An in-flight sync settles this write itself. If it later fails, a resend
-  // of an overlapping row carries an outdated expectedRevision and surfaces as
-  // a conflict instead of overwriting the newer save.
-  if (existing.status === 'syncing') return
+  // Also applies while the write is `syncing`: bumping updatedAt makes the
+  // in-flight sync settle against the trimmed payload, so a failed sync can
+  // never resend an older row over this newer save.
 
   const savedDungeonIds = new Set(request.stats.map((row) => row.dungeonId))
   const remaining = existing.payload.stats.filter((row) => !savedDungeonIds.has(row.dungeonId))
@@ -203,6 +203,73 @@ export async function removeSupersededSetPlayerStatsRows(
           ...existing,
           updatedAt: new Date().toISOString(),
           payload: { ...existing.payload, stats: remaining },
+        }
+      : write,
+  )
+  await persistCurrentWrites()
+}
+
+function isSameRow(
+  left: SetPlayerStatsBatchRequest['stats'][number],
+  right: SetPlayerStatsBatchRequest['stats'][number],
+): boolean {
+  return (
+    left.dungeonId === right.dungeonId &&
+    left.deaths === right.deaths &&
+    left.yeets === right.yeets &&
+    left.expectedRevision === right.expectedRevision
+  )
+}
+
+/**
+ * A sync succeeded, but the write changed while the request was in flight.
+ * The server applied every sent row, so drop rows that are unchanged since
+ * the send, and keep the rest. A kept row for a dungeon the server just saved
+ * was edited on top of the sent value, so its baseline becomes the revision
+ * the server returned. Rows of a write in `conflict` keep their revisions and
+ * status: they still need review. Removes the write when nothing is left.
+ */
+export async function settleSetPlayerStatsWriteAfterSync(
+  writeId: string,
+  sentPayload: SetPlayerStatsBatchRequest,
+  savedRows: readonly StatRow[],
+): Promise<void> {
+  await initWriteOutboxStore()
+  const target = writesCache.find((write) => write.id === writeId)
+  if (!target || target.type !== 'set-player-stats') return
+
+  const remaining = target.payload.stats.filter(
+    (row) => !sentPayload.stats.some((sent) => isSameRow(row, sent)),
+  )
+
+  if (remaining.length === 0) {
+    await removeWriteByDedupeKey(target.dedupeKey)
+    return
+  }
+
+  const savedRevisions = new Map<string, number>()
+  for (const row of savedRows) {
+    if (row.revision !== undefined) savedRevisions.set(row.dungeonId, row.revision)
+  }
+
+  const stats =
+    target.status === 'conflict'
+      ? remaining
+      : remaining.map((row) => {
+          const revision = savedRevisions.get(row.dungeonId)
+          return revision === undefined ? row : { ...row, expectedRevision: revision }
+        })
+
+  const status: WriteStatus =
+    target.status === 'conflict' || target.status === 'failed' ? target.status : 'pending'
+
+  writesCache = writesCache.map((write) =>
+    write.id === writeId
+      ? {
+          ...target,
+          status,
+          updatedAt: new Date().toISOString(),
+          payload: { ...target.payload, stats },
         }
       : write,
   )

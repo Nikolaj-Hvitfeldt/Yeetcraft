@@ -40,7 +40,13 @@ export function useSetPlayerStats() {
     },
     onError: async (error, request, context) => {
       if (isRetryableError(error)) {
-        await enqueueSetPlayerStatsWrite(queryClient, request)
+        const queued = await enqueueSetPlayerStatsWrite(queryClient, request)
+        // Merged into a write awaiting conflict review: it will not sync, so
+        // don't keep showing the new totals as if they were saving. The edit
+        // is listed in the conflict banner instead.
+        if (queued?.status === 'conflict' && context) {
+          rollbackPlayerStatsUpdates(queryClient, request, context)
+        }
         return
       }
 
