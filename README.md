@@ -231,11 +231,11 @@ Yeetcraft/
 - [x] Lighthouse asset & LCP pass
 - [x] Player avatars
 - [x] Companion death ingest, website corrections, and Review page
+- [x] GitHub Actions CI (backend, frontend, Postgres integration, contract checks, Playwright E2E)
+- [x] Docker Compose for local testdb Postgres
 
 **Later**
 
-- [ ] GitHub Actions CI
-- [x] Docker Compose for local testdb Postgres
 - [ ] Public demo URL once deployed
 
 ## License

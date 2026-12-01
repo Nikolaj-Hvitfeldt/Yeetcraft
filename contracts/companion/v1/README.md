@@ -1,6 +1,6 @@
 # Companion API contract v1
 
-> **Status: Draft — reviewed, not implemented**
+> **Status: v1 — reviewed and frozen; implemented in the Yeetcraft backend (Phase 3)**
 
 Yeetcraft owns the canonical companion ingest contract. This directory is the
 single source of truth. The sibling `yeetcraft-companion` repository may hold
@@ -61,13 +61,12 @@ Phase 1 work packages **WP1**, **WP2**, and **WP3** (this directory) define:
 - Yeetcraft Phase 3: [`IMPLEMENTATION_MAP.md`](./IMPLEMENTATION_MAP.md)
 - Companion Phase 2 lives in the sibling repository at `yeetcraft-companion/docs/PHASE_2_FILE_MAP.md`
 
-No route, migration, handler, or upload client implements this contract yet.
-Do not describe `POST /api/companion/v1/deaths/batch` or related tables as
-shipping behavior until Phase 3 completes.
+The Yeetcraft backend implements `POST /api/companion/v1/deaths/batch` and its
+tables (Phase 3). The companion upload client lives in `yeetcraft-companion`.
 
 ## Versioning
 
-- **Contract version:** `v1` (directory name and planned URL path segment).
+- **Contract version:** `v1` (directory name and URL path segment).
 - **Wire `schemaVersion`:** integer `1` on ingest requests; must agree with
   endpoint `v1` (see [`CONTRACT.md`](./CONTRACT.md#version-matching)).
 - **Classification locus:** authoritative `death` / `yeet` / `ignored`
@@ -90,19 +89,15 @@ shipping behavior until Phase 3 completes.
 
 ## Sequencing dependencies
 
-Companion v1 ingest **cannot be implemented** until the Yeetcraft character
-slice lands:
+Companion v1 ingest depends on these Yeetcraft schema pieces, all migrated
+before the ingest code landed:
 
-- nullable, **unique** `characters.guid` in PostgreSQL (see
-  [`docs/CHARACTERS_AND_BOSS_NEMESIS.md`](../../../docs/CHARACTERS_AND_BOSS_NEMESIS.md)).
-
-Phase 3 schema work also requires (not part of WP1 implementation):
-
-- non-overlapping `seasons.starts_at` / `seasons.ends_at` bounds;
-- nullable unique `dungeons.challenge_map_id` for challenge `MapID` resolution.
-
-Record these as blockers in contract review; do not document them as already
-migrated.
+- nullable, **unique** `characters.guid` in PostgreSQL (`003_characters.sql`;
+  see
+  [`docs/CHARACTERS_AND_BOSS_NEMESIS.md`](../../../docs/CHARACTERS_AND_BOSS_NEMESIS.md));
+- non-overlapping `seasons.starts_at` / `seasons.ends_at` bounds and nullable
+  unique `dungeons.challenge_map_id` for challenge `MapID` resolution
+  (`004_season_bounds_and_challenge_map_id.sql`).
 
 ## Privacy rules
 
@@ -146,7 +141,7 @@ diagnostics, and server-side error messages are defined in
 | [`../../../docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md) | System context |
 | [`../../../docs/CHARACTERS_AND_BOSS_NEMESIS.md`](../../../docs/CHARACTERS_AND_BOSS_NEMESIS.md) | Character slice and Nemesis Boss prerequisites |
 | [`../../../docs/adr/README.md`](../../../docs/adr/README.md) | WP4 server ADRs (classification, corrections, adjustment ledger) |
-| [`IMPLEMENTATION_MAP.md`](./IMPLEMENTATION_MAP.md) | WP5 Yeetcraft Phase 3 file map (paths only; not implemented) |
+| [`IMPLEMENTATION_MAP.md`](./IMPLEMENTATION_MAP.md) | Yeetcraft Phase 3 and Phase 5 file map |
 
 Companion-side producer review:
 `yeetcraft-companion/docs/CONTRACT_V1_WP1_REVIEW.md` (review notes only).

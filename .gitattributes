@@ -16,3 +16,7 @@
 Makefile text eol=lf
 *.ps1 text eol=lf
 *.sha256 text eol=lf
+
+# Contract files are checksummed byte for byte (CHECKSUMS.sha256), so every
+# checkout must see the same LF bytes regardless of core.autocrlf.
+contracts/** text eol=lf

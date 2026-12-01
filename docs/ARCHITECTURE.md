@@ -104,6 +104,11 @@ and recomputes `clientRunId`/`clientEventId`. The repository claims the
 events, quarantine rows, and refreshed aggregate cells in one transaction.
 Behavior and error codes: [API.md](./API.md#companion-ingest).
 
+Run **one companion installation per tracked character**. The IDs hash the
+instants each PC reads from its own combat log (local clock, millisecond
+precision), so two installations that track the same character produce
+different IDs for the same death and the server counts it twice.
+
 ## Auth model
 
 - **Reads:** public, except the Phase 5 review routes
