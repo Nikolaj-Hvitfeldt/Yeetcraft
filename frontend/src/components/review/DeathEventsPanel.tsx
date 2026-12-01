@@ -20,6 +20,7 @@ import { retryOutboxSync } from '../../lib/write-outbox/sync'
 import { CATEGORY_LABELS, EVENT_CATEGORIES } from '../../utils/review-format'
 import { formatSeasonLabel } from '../../utils/season'
 import { PanelState } from '../ui/PanelState'
+import { CorrectionSyncStatus } from './CorrectionSyncStatus'
 import { DeathEventCard } from './DeathEventCard'
 
 const FILTER_CLASS =
@@ -45,9 +46,11 @@ export function DeathEventsPanel() {
   // Queued changes for deaths not on screen (filtered out or older than the
   // loaded pages) must stay visible, so a conflict is never silently hidden.
   const offscreenWrites = useMemo(() => {
+    // Until the first page settles every write would look off-screen.
+    if (eventsQuery.isPending) return []
     const shown = new Set(events.map((event) => event.serverEventId))
     return [...correctionWrites.values()].filter((write) => !shown.has(write.payload.eventId))
-  }, [correctionWrites, events])
+  }, [correctionWrites, events, eventsQuery.isPending])
   const isOfflineWithoutData = eventsQuery.isPending && eventsQuery.fetchStatus === 'paused'
 
   usePageConnection({
@@ -157,47 +160,21 @@ export function DeathEventsPanel() {
       </div>
 
       {offscreenWrites.length > 0 ? (
-        <div
-          role="status"
-          className="flex flex-col gap-xs rounded-md border border-amber-400/40 bg-amber-950/30 px-md py-sm text-xs text-amber-200"
-        >
-          <p className="font-semibold">Queued changes for deaths not shown here</p>
+        <div className="flex flex-col gap-xs text-xs">
+          <p className="font-semibold text-amber-200">Queued changes for deaths not shown here</p>
           <ul className="flex flex-col gap-xs">
             {offscreenWrites.map((write) => (
-              <li key={write.id} className="flex flex-wrap items-center gap-sm">
-                <span>
+              <li key={write.id}>
+                <CorrectionSyncStatus
+                  write={write}
+                  isResolving={resolvingWriteId === write.id}
+                  onRetry={() => void retryOutboxSync(queryClient, write.id)}
+                  onReapply={() => void resolveConflict(write.id, 'reapply')}
+                  onDiscard={() => void resolveConflict(write.id, 'discard')}
+                >
                   {write.context.label}: {CATEGORY_LABELS[write.context.baseCategory]} →{' '}
-                  {CATEGORY_LABELS[write.payload.toCategory]} ({write.status})
-                </span>
-                {write.status === 'conflict' ? (
-                  <>
-                    <button
-                      type="button"
-                      disabled={resolvingWriteId === write.id}
-                      onClick={() => void resolveConflict(write.id, 'reapply')}
-                      className="text-accent-primary underline-offset-2 hover:underline disabled:opacity-40"
-                    >
-                      Re-apply
-                    </button>
-                    <button
-                      type="button"
-                      disabled={resolvingWriteId === write.id}
-                      onClick={() => void resolveConflict(write.id, 'discard')}
-                      className="text-accent-primary underline-offset-2 hover:underline disabled:opacity-40"
-                    >
-                      Discard
-                    </button>
-                  </>
-                ) : null}
-                {write.status === 'failed' ? (
-                  <button
-                    type="button"
-                    onClick={() => void retryOutboxSync(queryClient, write.id)}
-                    className="text-accent-primary underline-offset-2 hover:underline"
-                  >
-                    Retry now
-                  </button>
-                ) : null}
+                  {CATEGORY_LABELS[write.payload.toCategory]}
+                </CorrectionSyncStatus>
               </li>
             ))}
           </ul>

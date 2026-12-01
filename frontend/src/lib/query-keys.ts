@@ -57,6 +57,7 @@ export const queryKeys = {
     ] as const,
   deathEventsRoot: () => ['death-events'] as const,
   deathEvent: (eventId: string) => ['death-event', eventId] as const,
+  deathEventRoot: () => ['death-event'] as const,
   reviewItems: (status: string) => ['review-items', status] as const,
   reviewItemsRoot: () => ['review-items'] as const,
 }

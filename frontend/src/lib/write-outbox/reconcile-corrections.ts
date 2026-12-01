@@ -11,17 +11,17 @@ export async function invalidateCorrectionQueries(
   queryClient: QueryClient,
   context: Pick<CorrectDeathEventContext, 'playerId' | 'seasonId' | 'dungeonId'>,
 ): Promise<void> {
-  await queryClient.invalidateQueries({ queryKey: queryKeys.deathEventsRoot() })
-  await queryClient.invalidateQueries({ queryKey: ['death-event'] })
-  await queryClient.invalidateQueries({
-    queryKey: queryKeys.playerStats(context.playerId, context.seasonId),
-  })
-  await queryClient.invalidateQueries({ queryKey: queryKeys.playerStatsBySlugRoot() })
-  await queryClient.invalidateQueries({ queryKey: queryKeys.seasonLeaders(context.seasonId) })
-  await queryClient.invalidateQueries({ queryKey: queryKeys.seasonDungeons(context.seasonId) })
-  await queryClient.invalidateQueries({
-    queryKey: queryKeys.dungeonLeaderboard(context.seasonId, context.dungeonId),
-  })
+  await Promise.all(
+    [
+      queryKeys.deathEventsRoot(),
+      queryKeys.deathEventRoot(),
+      queryKeys.playerStats(context.playerId, context.seasonId),
+      queryKeys.playerStatsBySlugRoot(),
+      queryKeys.seasonLeaders(context.seasonId),
+      queryKeys.seasonDungeons(context.seasonId),
+      queryKeys.dungeonLeaderboard(context.seasonId, context.dungeonId),
+    ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+  )
 }
 
 /**

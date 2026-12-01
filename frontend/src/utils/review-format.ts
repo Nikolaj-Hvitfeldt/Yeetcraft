@@ -102,23 +102,6 @@ export function describeReprocess(summary: ReprocessSummary): string {
   return `${parts.join(', ')}.`
 }
 
-const RESOLUTION_ERROR_COPY: Record<string, string> = {
-  character_guid_conflict: 'That character is already linked to a different in-game character.',
-  guid_already_assigned:
-    'This in-game character is already linked to another character. Use Re-check instead.',
-  dungeon_map_conflict: 'That dungeon is already linked to a different challenge map.',
-  map_id_already_assigned:
-    'This challenge map is already linked to another dungeon. Use Re-check instead.',
-  negative_aggregate: 'Accepting these deaths would make a total negative. Nothing was changed.',
-  event_id_conflict: 'A held death conflicts with a stored one. Nothing was changed.',
-  transition_not_allowed: 'The death already has that category.',
-  correction_idempotency_conflict: 'This change was already used for a different correction.',
-}
-
-export function describeReviewErrorCode(code: string | undefined): string | null {
-  return code ? (RESOLUTION_ERROR_COPY[code] ?? null) : null
-}
-
 /**
  * Category shown to the editor: a queued change is shown optimistically,
  * except in `conflict`, where the server value is shown next to the

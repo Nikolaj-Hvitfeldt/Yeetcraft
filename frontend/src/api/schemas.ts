@@ -289,6 +289,8 @@ export const ReviewItemSchema = z.object({
 
 export const ReviewQueueSchema = z.object({
   items: z.array(ReviewItemSchema),
+  /** Items matching the status filter; more than items.length when the list is capped. */
+  total: z.number().int().min(0),
   openCounts: z.record(z.string(), z.number().int().min(0)),
   assignableCharacters: z.array(
     z.object({

@@ -7,12 +7,8 @@ import {
   useReviewResolution,
   type ReviewResolutionAction,
 } from '../../hooks/useReview'
-import { ApiError, getUserFacingErrorMessage } from '../../utils/api-error'
-import {
-  describeReprocess,
-  describeReviewErrorCode,
-  summarizeReprocess,
-} from '../../utils/review-format'
+import { getUserFacingErrorMessage } from '../../utils/api-error'
+import { describeReprocess, summarizeReprocess } from '../../utils/review-format'
 import { PanelState } from '../ui/PanelState'
 import { ReviewItemCard } from './ReviewItemCard'
 
@@ -23,11 +19,6 @@ const STATUS_OPTIONS: { value: ReviewStatusFilter; label: string }[] = [
 ]
 
 type Feedback = { tone: 'success' | 'error'; message: string }
-
-function describeResolutionError(error: unknown): string {
-  const code = error instanceof ApiError ? error.code : undefined
-  return describeReviewErrorCode(code) ?? getUserFacingErrorMessage(error)
-}
 
 export function ReviewQueuePanel() {
   const [status, setStatus] = useState<ReviewStatusFilter>('open')
@@ -47,7 +38,7 @@ export function ReviewQueuePanel() {
     resolution.mutate(action, {
       onSuccess: (response) =>
         setFeedback({ tone: 'success', message: describeReprocess(summarizeReprocess(response)) }),
-      onError: (error) => setFeedback({ tone: 'error', message: describeResolutionError(error) }),
+      onError: (error) => setFeedback({ tone: 'error', message: getUserFacingErrorMessage(error) }),
     })
   }
 
@@ -128,25 +119,37 @@ export function ReviewQueuePanel() {
           onRefreshRetry={() => void queueQuery.refetch()}
         >
           {items.length > 0 && queue ? (
-            <ol className="flex flex-col gap-md" aria-label="Held uploads">
-              {items.map((item: ReviewItem) => (
-                <li key={item.id}>
-                  <ReviewItemCard
-                    item={item}
-                    assignableCharacters={queue.assignableCharacters}
-                    assignableDungeons={queue.assignableDungeons}
-                    disabled={disabled}
-                    onAssignCharacter={(target, characterId) =>
-                      run({ kind: 'assign-character', itemId: target.id, characterId })
-                    }
-                    onAssignDungeon={(target, dungeonId) =>
-                      run({ kind: 'assign-dungeon', itemId: target.id, dungeonId })
-                    }
-                    onRecheck={(target) => run({ kind: 'reprocess', itemIds: [target.id] })}
-                  />
-                </li>
-              ))}
-            </ol>
+            <>
+              {queue.total > items.length ? (
+                <p
+                  role="status"
+                  className="mb-md rounded-md border border-amber-400/40 bg-amber-950/30 px-md py-sm text-xs text-amber-200"
+                >
+                  Showing the {items.length} most recent of {queue.total}. The rest appear here as
+                  these are fixed or re-checked; linking a character or dungeon also re-checks
+                  matching uploads that are not listed.
+                </p>
+              ) : null}
+              <ol className="flex flex-col gap-md" aria-label="Held uploads">
+                {items.map((item: ReviewItem) => (
+                  <li key={item.id}>
+                    <ReviewItemCard
+                      item={item}
+                      assignableCharacters={queue.assignableCharacters}
+                      assignableDungeons={queue.assignableDungeons}
+                      disabled={disabled}
+                      onAssignCharacter={(target, characterId) =>
+                        run({ kind: 'assign-character', itemId: target.id, characterId })
+                      }
+                      onAssignDungeon={(target, dungeonId) =>
+                        run({ kind: 'assign-dungeon', itemId: target.id, dungeonId })
+                      }
+                      onRecheck={(target) => run({ kind: 'reprocess', itemIds: [target.id] })}
+                    />
+                  </li>
+                ))}
+              </ol>
+            </>
           ) : null}
         </PanelState>
       )}

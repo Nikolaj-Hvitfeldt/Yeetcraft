@@ -381,7 +381,10 @@ type AssignableDungeon struct {
 // ReviewQueue is the quarantine plus what an editor may attach to resolve it:
 // characters without a GUID and dungeons without a challenge map id.
 type ReviewQueue struct {
-	Items                []ReviewItemView      `json:"items"`
+	Items []ReviewItemView `json:"items"`
+	// Total is how many items match the status filter; Items holds at most
+	// limit of them, so Total > len(Items) means some are not listed.
+	Total                int                   `json:"total"`
 	OpenCounts           map[string]int        `json:"openCounts"`
 	AssignableCharacters []AssignableCharacter `json:"assignableCharacters"`
 	AssignableDungeons   []AssignableDungeon   `json:"assignableDungeons"`
@@ -396,7 +399,11 @@ func IsValidReviewStatus(status string) bool {
 	}
 }
 
-// ListReviewItems returns quarantined items, most recently seen first.
+// ListReviewItems returns quarantined items, most recently uploaded first.
+// firstSeenAt / lastSeenAt are the receive times of the first and the last
+// companion batch that delivered the event, so a website re-check (which never
+// changes last_batch_id) does not look like a new upload. All four reads go to
+// the database in one round trip.
 func (reviewRepository ReviewRepository) ListReviewItems(ctx context.Context, filter ReviewItemFilter) (ReviewQueue, error) {
 	if reviewRepository.pool == nil {
 		return ReviewQueue{}, ErrDatabaseNotConfigured
@@ -413,47 +420,104 @@ func (reviewRepository ReviewRepository) ListReviewItems(ctx context.Context, fi
 		limit = MaxReviewItemLimit
 	}
 
-	rows, err := reviewRepository.pool.Query(ctx, `
+	batch := &pgx.Batch{}
+	batch.Queue(`
 		select
 			items.id::text, items.reason_code, items.status, items.character_guid, items.event_payload::text,
-			items.created_at, items.updated_at, items.resolved_death_event_id::text,
+			first_batch.received_at, last_batch.received_at, items.resolved_death_event_id::text,
 			runs.challenge_map_id, runs.keystone_level, runs.challenge_mode_started_at,
 			dungeons.id::text, dungeons.name, dungeons.short_name,
-			characters.id::text, characters.name, players.id::text, players.display_name
+			characters.id::text, characters.name, players.id::text, players.display_name,
+			hint.name
 		from companion_review_items items
 		join companion_runs runs on runs.id = items.run_id
+		join companion_ingest_batches first_batch on first_batch.batch_id = items.first_batch_id
+		join companion_ingest_batches last_batch on last_batch.batch_id = items.last_batch_id
 		left join dungeons on dungeons.challenge_map_id = runs.challenge_map_id
 		left join characters on characters.guid = items.character_guid
 		left join players on players.id = characters.player_id
+		left join seasons hint on hint.id::text = items.event_payload->'run'->>'seasonId'
 		where ($1 = 'all' or items.status = $1)
-		order by items.updated_at desc, items.id
+		order by last_batch.received_at desc, items.id
 		limit $2
 	`, status, limit)
+	batch.Queue(`
+		select status, reason_code, count(*)::int
+		from companion_review_items
+		group by status, reason_code
+	`)
+	batch.Queue(`
+		select characters.id::text, characters.name, characters.class_key, players.id::text, players.display_name
+		from characters
+		join players on players.id = characters.player_id
+		where characters.guid is null
+		order by players.display_name, characters.display_order, characters.name
+	`)
+	batch.Queue(`
+		select id::text, name, short_name
+		from dungeons
+		where challenge_map_id is null
+		order by name
+	`)
+
+	results := reviewRepository.pool.SendBatch(ctx, batch)
+	defer results.Close()
+
+	items, err := scanReviewItems(results)
 	if err != nil {
-		return ReviewQueue{}, fmt.Errorf("list review items: %w", err)
+		return ReviewQueue{}, err
+	}
+	openCounts, total, err := scanReviewCounts(results, status)
+	if err != nil {
+		return ReviewQueue{}, err
+	}
+	characters, err := scanAssignableCharacters(results)
+	if err != nil {
+		return ReviewQueue{}, err
+	}
+	dungeons, err := scanAssignableDungeons(results)
+	if err != nil {
+		return ReviewQueue{}, err
+	}
+	if err := results.Close(); err != nil {
+		return ReviewQueue{}, fmt.Errorf("close review queue batch: %w", err)
 	}
 
+	return ReviewQueue{
+		Items:                items,
+		Total:                total,
+		OpenCounts:           openCounts,
+		AssignableCharacters: characters,
+		AssignableDungeons:   dungeons,
+	}, nil
+}
+
+func scanReviewItems(results pgx.BatchResults) ([]ReviewItemView, error) {
+	rows, err := results.Query()
+	if err != nil {
+		return nil, fmt.Errorf("list review items: %w", err)
+	}
+	defer rows.Close()
+
 	items := make([]ReviewItemView, 0)
-	hintIDs := make(map[string]struct{})
 	for rows.Next() {
 		var item ReviewItemView
 		var payload string
-		var dungeonID, dungeonName, characterID, characterName, playerID, playerName *string
-		var dungeonShortName *string
+		var dungeonID, dungeonName, dungeonShortName *string
+		var characterID, characterName, playerID, playerName, hintName *string
 		if err := rows.Scan(
 			&item.ID, &item.ReasonCode, &item.Status, &item.CharacterGUID, &payload,
 			&item.FirstSeenAt, &item.LastSeenAt, &item.ResolvedEventID,
 			&item.Run.ChallengeMapID, &item.Run.KeystoneLevel, &item.Run.StartedAt,
 			&dungeonID, &dungeonName, &dungeonShortName,
 			&characterID, &characterName, &playerID, &playerName,
+			&hintName,
 		); err != nil {
-			rows.Close()
-			return ReviewQueue{}, fmt.Errorf("scan review item: %w", err)
+			return nil, fmt.Errorf("scan review item: %w", err)
 		}
 		var event companion.Event
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			rows.Close()
-			return ReviewQueue{}, fmt.Errorf("decode review payload %s: %w", item.ID, err)
+			return nil, fmt.Errorf("decode review payload %s: %w", item.ID, err)
 		}
 		item.DeathInstant = event.DeathInstant
 		item.Ordinal = event.Ordinal
@@ -463,8 +527,11 @@ func (reviewRepository ReviewRepository) ListReviewItems(ctx context.Context, fi
 		}
 		item.PrimaryCause = primaryCauseFromWire(event.Causes)
 		if event.Run.SeasonID != nil {
+			// A hint naming no known season keeps its id and an empty name.
 			item.SeasonHint = &EventSeason{ID: *event.Run.SeasonID}
-			hintIDs[*event.Run.SeasonID] = struct{}{}
+			if hintName != nil {
+				item.SeasonHint.Name = *hintName
+			}
 		}
 		item.FirstSeenAt = item.FirstSeenAt.UTC()
 		item.LastSeenAt = item.LastSeenAt.UTC()
@@ -477,34 +544,10 @@ func (reviewRepository ReviewRepository) ListReviewItems(ctx context.Context, fi
 		}
 		items = append(items, item)
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
-		return ReviewQueue{}, fmt.Errorf("iterate review items: %w", err)
+		return nil, fmt.Errorf("iterate review items: %w", err)
 	}
-
-	if err := reviewRepository.fillSeasonHintNames(ctx, items, hintIDs); err != nil {
-		return ReviewQueue{}, err
-	}
-
-	openCounts, err := reviewRepository.openReviewCounts(ctx)
-	if err != nil {
-		return ReviewQueue{}, err
-	}
-	characters, err := reviewRepository.assignableCharacters(ctx)
-	if err != nil {
-		return ReviewQueue{}, err
-	}
-	dungeons, err := reviewRepository.assignableDungeons(ctx)
-	if err != nil {
-		return ReviewQueue{}, err
-	}
-
-	return ReviewQueue{
-		Items:                items,
-		OpenCounts:           openCounts,
-		AssignableCharacters: characters,
-		AssignableDungeons:   dungeons,
-	}, nil
+	return items, nil
 }
 
 func primaryCauseFromWire(causes []companion.Cause) *EventCause {
@@ -524,80 +567,42 @@ func primaryCauseFromWire(causes []companion.Cause) *EventCause {
 	return nil
 }
 
-// fillSeasonHintNames resolves companion season hints to names. A hint for a
-// season that does not exist keeps its id and an empty name.
-func (reviewRepository ReviewRepository) fillSeasonHintNames(ctx context.Context, items []ReviewItemView, hintIDs map[string]struct{}) error {
-	if len(hintIDs) == 0 {
-		return nil
-	}
-	ids := make([]string, 0, len(hintIDs))
-	for id := range hintIDs {
-		ids = append(ids, id)
-	}
-	rows, err := reviewRepository.pool.Query(ctx, `
-		select id::text, name from seasons where id::text = any($1::text[])
-	`, ids)
-	if err != nil {
-		return fmt.Errorf("load season hints: %w", err)
-	}
-	defer rows.Close()
-	names := make(map[string]string, len(ids))
-	for rows.Next() {
-		var id, name string
-		if err := rows.Scan(&id, &name); err != nil {
-			return fmt.Errorf("scan season hint: %w", err)
-		}
-		names[id] = name
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate season hints: %w", err)
-	}
-	for index := range items {
-		if items[index].SeasonHint != nil {
-			items[index].SeasonHint.Name = names[items[index].SeasonHint.ID]
-		}
-	}
-	return nil
-}
-
-func (reviewRepository ReviewRepository) openReviewCounts(ctx context.Context) (map[string]int, error) {
-	counts := map[string]int{
+// scanReviewCounts returns open counts per reason (every reason present, zero
+// when none) and the number of items matching the status filter.
+func scanReviewCounts(results pgx.BatchResults, status string) (map[string]int, int, error) {
+	openCounts := map[string]int{
 		ReviewUnknownCharacter:     0,
 		ReviewUnmappedChallengeMap: 0,
 		ReviewSeasonNeedsReview:    0,
 	}
-	rows, err := reviewRepository.pool.Query(ctx, `
-		select reason_code, count(*)::int
-		from companion_review_items
-		where status = 'open'
-		group by reason_code
-	`)
+	rows, err := results.Query()
 	if err != nil {
-		return nil, fmt.Errorf("count review items: %w", err)
+		return nil, 0, fmt.Errorf("count review items: %w", err)
 	}
 	defer rows.Close()
+
+	total := 0
 	for rows.Next() {
-		var reason string
+		var itemStatus, reason string
 		var count int
-		if err := rows.Scan(&reason, &count); err != nil {
-			return nil, fmt.Errorf("scan review count: %w", err)
+		if err := rows.Scan(&itemStatus, &reason, &count); err != nil {
+			return nil, 0, fmt.Errorf("scan review count: %w", err)
 		}
-		counts[reason] = count
+		if itemStatus == ReviewStatusOpen {
+			openCounts[reason] += count
+		}
+		if status == ReviewStatusAll || status == itemStatus {
+			total += count
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate review counts: %w", err)
+		return nil, 0, fmt.Errorf("iterate review counts: %w", err)
 	}
-	return counts, nil
+	return openCounts, total, nil
 }
 
-func (reviewRepository ReviewRepository) assignableCharacters(ctx context.Context) ([]AssignableCharacter, error) {
-	rows, err := reviewRepository.pool.Query(ctx, `
-		select characters.id::text, characters.name, characters.class_key, players.id::text, players.display_name
-		from characters
-		join players on players.id = characters.player_id
-		where characters.guid is null
-		order by players.display_name, characters.display_order, characters.name
-	`)
+func scanAssignableCharacters(results pgx.BatchResults) ([]AssignableCharacter, error) {
+	rows, err := results.Query()
 	if err != nil {
 		return nil, fmt.Errorf("list assignable characters: %w", err)
 	}
@@ -616,13 +621,8 @@ func (reviewRepository ReviewRepository) assignableCharacters(ctx context.Contex
 	return characters, nil
 }
 
-func (reviewRepository ReviewRepository) assignableDungeons(ctx context.Context) ([]AssignableDungeon, error) {
-	rows, err := reviewRepository.pool.Query(ctx, `
-		select id::text, name, short_name
-		from dungeons
-		where challenge_map_id is null
-		order by name
-	`)
+func scanAssignableDungeons(results pgx.BatchResults) ([]AssignableDungeon, error) {
+	rows, err := results.Query()
 	if err != nil {
 		return nil, fmt.Errorf("list assignable dungeons: %w", err)
 	}

@@ -11,13 +11,7 @@ import {
 } from '../../utils/review-format'
 import { ClassIcon } from '../ClassIcon'
 import { CategoryControl } from './CategoryControl'
-
-const SYNC_COPY = {
-  pending: 'Saved locally — waiting to sync',
-  syncing: 'Syncing…',
-  failed: "Couldn't sync this change",
-  conflict: 'Someone else changed this death first',
-} as const
+import { CorrectionSyncStatus } from './CorrectionSyncStatus'
 
 function isClassKey(value: string | null): value is ClassKey {
   return value !== null && value in classes
@@ -94,54 +88,21 @@ export function DeathEventCard({
       </div>
 
       {write ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className="flex flex-wrap items-center gap-sm rounded-[12px] border border-amber-400/40 bg-amber-950/30 px-[10px] py-xs text-[11px] font-semibold text-amber-200"
+        <CorrectionSyncStatus
+          write={write}
+          isResolving={isResolving}
+          onRetry={onRetry}
+          onReapply={onReapply}
+          onDiscard={onDiscard}
         >
-          <span>{SYNC_COPY[write.status]}</span>
-          {write.status === 'conflict' ? (
-            <span className="font-normal text-amber-100/80">
-              You chose {CATEGORY_LABELS[write.payload.toCategory].toLowerCase()}; it is now{' '}
-              {CATEGORY_LABELS[event.category].toLowerCase()}.
-            </span>
-          ) : null}
-          {(write.status === 'failed' || write.status === 'conflict') && write.lastError ? (
-            <span className="w-full font-normal text-amber-100/80">{write.lastError}</span>
-          ) : null}
-          {write.status === 'failed' ? (
-            <button type="button" onClick={onRetry} className={ACTION_CLASS}>
-              Retry now
-            </button>
-          ) : null}
-          {write.status === 'conflict' ? (
-            <>
-              <button
-                type="button"
-                onClick={onReapply}
-                disabled={isResolving}
-                className={ACTION_CLASS}
-              >
-                Re-apply my change
-              </button>
-              <button
-                type="button"
-                onClick={onDiscard}
-                disabled={isResolving}
-                className={ACTION_CLASS}
-              >
-                Discard my change
-              </button>
-            </>
-          ) : null}
-        </div>
+          {write.status === 'conflict'
+            ? `You chose ${CATEGORY_LABELS[write.payload.toCategory].toLowerCase()}; it is now ${CATEGORY_LABELS[event.category].toLowerCase()}.`
+            : null}
+        </CorrectionSyncStatus>
       ) : null}
     </article>
   )
 }
-
-const ACTION_CLASS =
-  'text-accent-primary underline-offset-2 hover:underline disabled:opacity-40 disabled:no-underline'
 
 interface DeathEventCardProps {
   event: DeathEvent

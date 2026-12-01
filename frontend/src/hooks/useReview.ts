@@ -35,7 +35,8 @@ export function useDeathEvents(filters: DeathEventFilters, options: { enabled: b
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: options.enabled,
-    placeholderData: keepPreviousData,
+    // No placeholder: after a filter change the old filter's deaths must not
+    // stay on screen (with live controls) as if they matched the new one.
   })
 }
 

@@ -170,8 +170,14 @@ export async function fetchDeathEvent(eventId: string) {
 
 export type ReviewStatusFilter = 'open' | 'resolved' | 'all'
 
+export const REVIEW_QUEUE_LIMIT = 500
+
 export async function fetchReviewQueue(status: ReviewStatusFilter) {
-  return fetchEditorApi(`/api/review-items?status=${encodeURIComponent(status)}`, ReviewQueueSchema)
+  // The server lists at most 500; `total` says when more are held than listed.
+  return fetchEditorApi(
+    `/api/review-items?status=${encodeURIComponent(status)}&limit=${REVIEW_QUEUE_LIMIT}`,
+    ReviewQueueSchema,
+  )
 }
 
 export async function fetchCreateCorrection(eventId: string, request: CreateCorrectionRequest) {

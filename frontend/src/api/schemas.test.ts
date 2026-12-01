@@ -275,6 +275,7 @@ describe('Phase 5 review schemas', () => {
           resolvedEventId: null,
         },
       ],
+      total: 1,
       openCounts: { unknown_character: 1, unmapped_challenge_map: 0, season_needs_review: 0 },
       assignableCharacters: [
         { id: 'c2', name: 'Alt', classKey: null, playerId: 'p1', playerDisplayName: 'Seb' },

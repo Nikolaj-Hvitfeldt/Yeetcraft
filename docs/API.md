@@ -237,7 +237,7 @@ or 404. The website uses it to re-apply a correction after
 ### Review queue
 
 `GET /api/review-items?status=open|resolved|all&limit=` (default `open`,
-limit 1–500, default 100), most recently uploaded first:
+limit 1–500, default 100; the website asks for 500), most recently uploaded first:
 
 ```json
 {
@@ -257,6 +257,7 @@ limit 1–500, default 100), most recently uploaded first:
       "resolvedEventId": null
     }
   ],
+  "total": 1,
   "openCounts": { "unknown_character": 1, "unmapped_challenge_map": 0, "season_needs_review": 0 },
   "assignableCharacters": [{ "id": "<uuid>", "name": "...", "classKey": null, "playerId": "<uuid>", "playerDisplayName": "..." }],
   "assignableDungeons": [{ "id": "<uuid>", "name": "...", "shortName": null }]
@@ -264,7 +265,11 @@ limit 1–500, default 100), most recently uploaded first:
 ```
 
 `dungeon` / `character` are what the held map id / GUID resolve to **now**
-(`null` while still unknown). `assignableCharacters` are characters without a
+(`null` while still unknown). `firstSeenAt` / `lastSeenAt` are the receive times of
+the first and the latest companion batch that delivered the event, so a
+website re-check never looks like a new upload. `total` counts every item
+matching `status`; when it exceeds `items.length` the list is capped and the
+page says so. `assignableCharacters` are characters without a
 GUID; `assignableDungeons` are dungeons without a `challenge_map_id`.
 
 ### Resolving held uploads

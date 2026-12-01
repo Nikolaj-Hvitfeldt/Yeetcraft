@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   describeCause,
   describeReprocess,
-  describeReviewErrorCode,
   displayedCategory,
   spellLink,
   summarizeReprocess,
@@ -88,11 +87,5 @@ describe('review formatting', () => {
     expect(describeReprocess({ accepted: 0, stillHeld: 0, failed: 0 })).toBe(
       'Nothing was waiting for this fix.',
     )
-  })
-
-  it('maps stable resolution codes to editor copy', () => {
-    expect(describeReviewErrorCode('guid_already_assigned')).toMatch(/Re-check/)
-    expect(describeReviewErrorCode('unknown_code')).toBeNull()
-    expect(describeReviewErrorCode(undefined)).toBeNull()
   })
 })

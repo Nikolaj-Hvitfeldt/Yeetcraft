@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { QueuedStatLine } from '../lib/write-outbox/resolve-conflict'
 import type { WriteStatus } from '../lib/write-outbox/types'
 
@@ -12,6 +13,12 @@ type PendingSyncStatusProps = {
   /** Conflict only: drop the queued edit and keep the server totals. */
   onDiscard?: () => void
   isResolving?: boolean
+  /** Per-status headline overrides (defaults describe a stats edit). */
+  copy?: Partial<Record<WriteStatus, string>>
+  reapplyLabel?: string
+  discardLabel?: string
+  /** Extra context shown after the headline, e.g. what the queued change is. */
+  children?: ReactNode
 }
 
 const STATUS_COPY = {
@@ -32,6 +39,10 @@ export function PendingSyncStatus({
   onReapply,
   onDiscard,
   isResolving = false,
+  copy,
+  reapplyLabel = 'Re-apply my edit',
+  discardLabel = 'Discard my edit',
+  children,
 }: PendingSyncStatusProps) {
   const showError = (status === 'failed' || status === 'conflict') && lastError
 
@@ -41,7 +52,8 @@ export function PendingSyncStatus({
       aria-live="polite"
       className="inline-flex flex-wrap items-center gap-sm rounded-[12px] border border-amber-400/40 bg-amber-950/30 px-[10px] py-xs text-[11px] font-semibold text-amber-200"
     >
-      <span>{STATUS_COPY[status]}</span>
+      <span>{copy?.[status] ?? STATUS_COPY[status]}</span>
+      {children ? <span className="font-normal text-amber-100/80">{children}</span> : null}
       {showError ? <span className="font-normal text-amber-100/80">{lastError}</span> : null}
       {status === 'conflict' && conflictDetails && conflictDetails.length > 0 ? (
         <ul aria-label="Your saved edit" className="w-full font-normal text-amber-100/80">
@@ -57,12 +69,12 @@ export function PendingSyncStatus({
       ) : null}
       {status === 'conflict' && onReapply ? (
         <button type="button" onClick={onReapply} disabled={isResolving} className={ACTION_CLASS}>
-          Re-apply my edit
+          {reapplyLabel}
         </button>
       ) : null}
       {status === 'conflict' && onDiscard ? (
         <button type="button" onClick={onDiscard} disabled={isResolving} className={ACTION_CLASS}>
-          Discard my edit
+          {discardLabel}
         </button>
       ) : null}
     </div>

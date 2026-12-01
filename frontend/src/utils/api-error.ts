@@ -118,7 +118,29 @@ export function isNotFoundApiError(error: unknown): boolean {
   return getApiErrorKind(error) === 'not_found'
 }
 
+/**
+ * Editor copy for stable error codes the server returns on review and
+ * correction routes. Checked before the generic kind-based message, so a 422
+ * or 409 with a known code explains itself instead of "unexpected data".
+ */
+const STABLE_CODE_MESSAGES: Record<string, string> = {
+  character_guid_conflict: 'That character is already linked to a different in-game character.',
+  guid_already_assigned:
+    'This in-game character is already linked to another character. Use Re-check instead.',
+  dungeon_map_conflict: 'That dungeon is already linked to a different challenge map.',
+  map_id_already_assigned:
+    'This challenge map is already linked to another dungeon. Use Re-check instead.',
+  negative_aggregate: 'This change would make a displayed total negative. Nothing was changed.',
+  event_id_conflict: 'A held death conflicts with a stored one. Nothing was changed.',
+  transition_not_allowed: 'The death already has that category. Discard this change.',
+  correction_idempotency_conflict:
+    'This change was already used for a different correction. Discard it and choose again.',
+}
+
 export function getUserFacingErrorMessage(error: unknown): string {
+  const codeMessage = isApiError(error) && error.code ? STABLE_CODE_MESSAGES[error.code] : undefined
+  if (codeMessage) return codeMessage
+
   switch (getApiErrorKind(error)) {
     case 'auth':
       return 'Your access link may have expired. Check the shared link and try again.'

@@ -68,6 +68,7 @@ function page(events: DeathEvent[]): DeathEventPage {
 function queue(overrides: Partial<ReviewQueue> = {}): ReviewQueue {
   return {
     items: [],
+    total: 0,
     openCounts: { unknown_character: 0, unmapped_challenge_map: 0, season_needs_review: 0 },
     assignableCharacters: [],
     assignableDungeons: [],
@@ -285,6 +286,20 @@ describe('ReviewPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /already linked to another character/,
     )
+  })
+
+  it('says when more uploads are held than listed', async () => {
+    api.fetchDeathEvents.mockResolvedValue(page([]))
+    api.fetchReviewQueue.mockResolvedValue(
+      queue({
+        items: [heldItem],
+        total: 140,
+        openCounts: { unknown_character: 140, unmapped_challenge_map: 0, season_needs_review: 0 },
+      }),
+    )
+    renderReview('/review?tab=held')
+    expect(await screen.findByText(/Showing the 1 most recent of 140/)).toBeInTheDocument()
+    expect(api.fetchReviewQueue).toHaveBeenCalledWith('open')
   })
 
   it('shows an empty queue', async () => {

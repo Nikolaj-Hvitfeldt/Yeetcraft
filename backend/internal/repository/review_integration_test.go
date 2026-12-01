@@ -432,6 +432,7 @@ func TestReviewReprocessNeverDropsAHeldItem(t *testing.T) {
 	event := makeEvent(eventSpec{guid: sebGUID, start: unseasonedRunStart, death: "2024-06-01T20:05:00.000000000Z"})
 	result := ingest(t, ctx, buildBatch(t, batchID(350), event))
 	requireOutcome(t, result.Results[0], OutcomeNeedsReview, ReviewSeasonNeedsReview)
+	beforeRecheck := listOpenItems(t, ctx).Items[0]
 
 	// Nothing fixed: re-check keeps the item open with the same reason.
 	results, err := reviewRepo().ReprocessReviewItems(ctx, nil)
@@ -443,8 +444,12 @@ func TestReviewReprocessNeverDropsAHeldItem(t *testing.T) {
 		t.Fatal("held item must not become an event without a fix")
 	}
 	queue := listOpenItems(t, ctx)
-	if len(queue.Items) != 1 || queue.OpenCounts[ReviewSeasonNeedsReview] != 1 {
+	if len(queue.Items) != 1 || queue.Total != 1 || queue.OpenCounts[ReviewSeasonNeedsReview] != 1 {
 		t.Fatalf("held item must stay in the queue: %#v", queue)
+	}
+	// A website re-check is not an upload: the upload times do not move.
+	if !queue.Items[0].LastSeenAt.Equal(beforeRecheck.LastSeenAt) || !queue.Items[0].FirstSeenAt.Equal(beforeRecheck.FirstSeenAt) {
+		t.Fatalf("re-check changed upload times: %v -> %v", beforeRecheck.LastSeenAt, queue.Items[0].LastSeenAt)
 	}
 
 	// Owner sets season bounds (ops SQL); re-check accepts into that season.
@@ -484,5 +489,36 @@ func TestReviewReprocessNeverDropsAHeldItem(t *testing.T) {
 	// Resolved items are not re-evaluated again.
 	if again, err := reviewRepo().ReprocessReviewItems(ctx, nil); err != nil || len(again) != 0 {
 		t.Fatalf("reprocess with empty queue: %v %#v", err, again)
+	}
+}
+
+func TestReviewQueueTotalCountsItemsBeyondTheLimit(t *testing.T) {
+	ctx := setupIntegrationTest(t)
+	isolationHint := testdb.IsolationSeasonID
+	first := makeEvent(eventSpec{guid: unknownGUID, death: "2025-03-01T20:43:00.000000000Z"})
+	second := makeEvent(eventSpec{guid: unknownGUID, death: "2025-03-01T20:44:00.000000000Z"})
+	ingest(t, ctx, buildBatch(t, batchID(360), first, second))
+	// Delivered later, so it is listed first; its stale hint names a known season.
+	third := makeEvent(eventSpec{guid: sebGUID, start: ingestOtherStart, death: "2025-03-02T20:05:00.000000000Z", seasonID: &isolationHint})
+	ingest(t, ctx, buildBatch(t, batchID(361), third))
+
+	queue, err := reviewRepo().ListReviewItems(ctx, ReviewItemFilter{Limit: 2})
+	if err != nil {
+		t.Fatalf("ListReviewItems: %v", err)
+	}
+	if len(queue.Items) != 2 || queue.Total != 3 {
+		t.Fatalf("expected 2 listed of 3, got %d of %d", len(queue.Items), queue.Total)
+	}
+	newest := queue.Items[0]
+	if newest.ReasonCode != ReviewSeasonNeedsReview || newest.SeasonHint == nil || newest.SeasonHint.Name != "E2E Isolation Season" {
+		t.Fatalf("expected the latest upload first with its season hint name, got %#v", newest)
+	}
+	if newest.LastSeenAt.Before(queue.Items[1].LastSeenAt) {
+		t.Fatal("items must be ordered by last upload, newest first")
+	}
+
+	resolved, err := reviewRepo().ListReviewItems(ctx, ReviewItemFilter{Status: ReviewStatusResolved})
+	if err != nil || len(resolved.Items) != 0 || resolved.Total != 0 || resolved.OpenCounts[ReviewUnknownCharacter] != 2 {
+		t.Fatalf("resolved filter: %v %#v", err, resolved)
 	}
 }
