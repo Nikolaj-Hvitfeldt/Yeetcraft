@@ -243,6 +243,54 @@ alter table death_event_causes enable row level security;
 alter table companion_review_items enable row level security;
 alter table death_event_corrections enable row level security;
 
+-- Backstop for ADR 002 displayed totals: at commit, no touched cell may derive a
+-- negative deaths or yeets total, whoever wrote the ledger or the events (API,
+-- SQL editor, scripts). Deferred so multi-row repository writes are checked once
+-- their transaction is complete. New death_events rows only add to totals.
+create or replace function enforce_non_negative_cell_totals()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if tg_op in ('UPDATE', 'DELETE') and exists (
+    select 1 from player_dungeon_totals totals
+    where totals.player_id = old.player_id
+      and totals.season_id = old.season_id
+      and totals.dungeon_id = old.dungeon_id
+      and (totals.deaths < 0 or totals.yeets < 0)
+  ) then
+    raise exception 'displayed totals would be negative for player % season % dungeon %',
+      old.player_id, old.season_id, old.dungeon_id
+      using errcode = '23514';
+  end if;
+
+  if tg_op in ('INSERT', 'UPDATE') and exists (
+    select 1 from player_dungeon_totals totals
+    where totals.player_id = new.player_id
+      and totals.season_id = new.season_id
+      and totals.dungeon_id = new.dungeon_id
+      and (totals.deaths < 0 or totals.yeets < 0)
+  ) then
+    raise exception 'displayed totals would be negative for player % season % dungeon %',
+      new.player_id, new.season_id, new.dungeon_id
+      using errcode = '23514';
+  end if;
+
+  return null;
+end;
+$$;
+
+create constraint trigger stat_adjustments_non_negative_totals
+after insert or update or delete on stat_adjustments
+deferrable initially deferred
+for each row execute function enforce_non_negative_cell_totals();
+
+create constraint trigger death_events_non_negative_totals
+after update or delete on death_events
+deferrable initially deferred
+for each row execute function enforce_non_negative_cell_totals();
+
 -- Legacy baseline import (ADR 002). Only cells with no ledger rows and no events are
 -- imported, so it never double counts.
 insert into stat_adjustments (player_id, season_id, dungeon_id, category, reason, amount)

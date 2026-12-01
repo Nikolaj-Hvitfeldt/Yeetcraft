@@ -1,6 +1,7 @@
 package testdb
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -62,6 +63,35 @@ insert into seasons (id) values ('x');
 
 	if len(statements) != 2 {
 		t.Fatalf("expected 2 statements, got %d: %#v", len(statements), statements)
+	}
+}
+
+func TestSplitSQLStatementsKeepsDollarQuotedBodies(t *testing.T) {
+	statements := splitSQLStatements(`
+create function check_cell() returns trigger
+language plpgsql
+as $$
+begin
+  -- body comment stays
+  if 1 > 0 then
+    raise exception 'negative';
+  end if;
+  return null;
+end;
+$$;
+
+do $$ begin perform 1; end $$;
+select 2;
+`)
+
+	if len(statements) != 3 {
+		t.Fatalf("expected 3 statements, got %d: %#v", len(statements), statements)
+	}
+	if !strings.Contains(statements[0], "return null;") || !strings.HasSuffix(statements[0], "$$;") {
+		t.Fatalf("function body was split: %q", statements[0])
+	}
+	if !strings.Contains(statements[0], "-- body comment stays") {
+		t.Fatalf("comments inside a body must be kept: %q", statements[0])
 	}
 }
 

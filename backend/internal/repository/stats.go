@@ -563,7 +563,7 @@ func (statsRepository StatsRepository) SetStatsBatch(ctx context.Context, player
 	}
 
 	if err := transaction.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit set stats batch transaction: %w", err)
+		return nil, commitError("set stats batch", err)
 	}
 
 	return statRows, nil

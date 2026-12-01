@@ -1,16 +1,18 @@
 -- Restore the adjustment ledger, cell revisions, and companion ingest state to the
 -- seeded baseline. Idempotent; no truncates. Test databases only (guarded tooling).
 
+-- Replaceable manual adjustments (ADR 002) are test-created. Delete them before
+-- events: a negative manual row that offsets events would otherwise trip the
+-- non-negative totals trigger when the events go.
+delete from stat_adjustments
+where reason = 'manual';
+
 -- Companion ingest and website corrections are always test-created in testdb.
 delete from death_event_corrections;
 delete from companion_review_items;
 delete from death_events;
 delete from companion_runs;
 delete from companion_ingest_batches;
-
--- Replaceable manual adjustments (ADR 002) are test-created.
-delete from stat_adjustments
-where reason = 'manual';
 
 -- Legacy baseline (reason = legacy_import) for the seeded cells
 insert into stat_adjustments (player_id, season_id, dungeon_id, category, reason, amount)

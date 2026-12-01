@@ -194,7 +194,7 @@ func (correctionsRepository CorrectionsRepository) ApplyCorrection(ctx context.C
 	}
 
 	if err := transaction.Commit(ctx); err != nil {
-		return CorrectionResult{}, fmt.Errorf("commit correction transaction: %w", err)
+		return CorrectionResult{}, commitError("correction", err)
 	}
 
 	return CorrectionResult{Correction: record, Aggregate: aggregate}, nil

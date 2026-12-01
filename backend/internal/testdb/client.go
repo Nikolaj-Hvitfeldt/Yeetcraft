@@ -504,20 +504,28 @@ func (client *Client) executeSQLFile(ctx context.Context, filePath string) error
 	return nil
 }
 
+// splitSQLStatements splits on lines ending in ";" outside $$-quoted bodies, so
+// plpgsql functions and DO blocks stay one statement. Comment-only lines outside
+// bodies are dropped.
 func splitSQLStatements(sqlText string) []string {
 	var statements []string
 	var current strings.Builder
+	inDollarQuote := false
 
 	for _, line := range strings.Split(sqlText, "\n") {
 		trimmedLine := strings.TrimSpace(line)
-		if trimmedLine == "" || strings.HasPrefix(trimmedLine, "--") {
+		if !inDollarQuote && (trimmedLine == "" || strings.HasPrefix(trimmedLine, "--")) {
 			continue
 		}
 
 		current.WriteString(line)
 		current.WriteByte('\n')
 
-		if strings.HasSuffix(strings.TrimSpace(line), ";") {
+		if strings.Count(line, "$$")%2 == 1 {
+			inDollarQuote = !inDollarQuote
+		}
+
+		if !inDollarQuote && strings.HasSuffix(trimmedLine, ";") {
 			statement := strings.TrimSpace(current.String())
 			if statement != "" {
 				statements = append(statements, statement)

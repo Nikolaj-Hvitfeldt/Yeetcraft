@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Aggregate ledger (ADR 002).
@@ -16,11 +17,6 @@ import (
 // view; public reads use it directly. player_dungeon_stats stores only the cell
 // revision, bumped by refreshAggregateCell inside every transaction that changes
 // events or adjustments for that cell.
-
-const (
-	adjustmentReasonLegacyImport = "legacy_import"
-	adjustmentReasonManual       = "manual"
-)
 
 var (
 	// ErrStaleRevision is matched by *StaleRevisionError via errors.Is.
@@ -198,4 +194,14 @@ func refreshAggregateCell(ctx context.Context, transaction pgx.Tx, cell aggregat
 	}
 
 	return statRow, nil
+}
+
+// commitError maps the deferred non-negative totals trigger (23514 at commit) to
+// ErrNegativeAggregate; anything else is wrapped.
+func commitError(operation string, err error) error {
+	var pgError *pgconn.PgError
+	if errors.As(err, &pgError) && pgError.Code == "23514" {
+		return ErrNegativeAggregate
+	}
+	return fmt.Errorf("commit %s transaction: %w", operation, err)
 }

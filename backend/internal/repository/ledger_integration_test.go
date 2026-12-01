@@ -472,3 +472,36 @@ func TestPatchCreatesNewCellAtRevisionOne(t *testing.T) {
 		t.Fatalf("editor read must expose the new revision, got %#v", stats.Dungeons[0])
 	}
 }
+
+func TestNonNegativeTotalsTriggerRejectsOutOfBandWrites(t *testing.T) {
+	ctx := setupIntegrationTest(t)
+	before := readCell(t, ctx, testdb.PlayerSebID, testdb.SeasonID, testdb.DungeonAlphaID)
+
+	// A direct ledger write (e.g. from the SQL editor) that drives deaths below zero.
+	_, err := integrationClient.Pool().Exec(ctx, `
+		insert into stat_adjustments (player_id, season_id, dungeon_id, category, reason, amount)
+		values ($1::uuid, $2::uuid, $3::uuid, 'death', 'manual', -10)
+	`, testdb.PlayerSebID, testdb.SeasonID, testdb.DungeonAlphaID)
+	if !isPostgresCode(err, "23514") {
+		t.Fatalf("expected the deferred trigger to reject negative totals with 23514, got %v", err)
+	}
+	if after := readCell(t, ctx, testdb.PlayerSebID, testdb.SeasonID, testdb.DungeonAlphaID); after != before {
+		t.Fatalf("rejected write changed the cell: %#v -> %#v", before, after)
+	}
+
+	// Deleting an event that a negative manual adjustment offsets is rejected too.
+	accepted := ingest(t, ctx, buildBatch(t, batchID(500), makeEvent(eventSpec{guid: nikoGUID, death: "2025-03-01T23:30:00.000000000Z"})))
+	currentRevision := 1
+	if _, err := integrationRepo.SetStatsBatch(ctx, testdb.PlayerNikoID, testdb.SeasonID, []StatUpdate{
+		{DungeonID: testdb.DungeonAlphaID, Deaths: 0, Yeets: 0, ExpectedRevision: &currentRevision},
+	}); err != nil {
+		t.Fatalf("patch: %v", err)
+	}
+	_, err = integrationClient.Pool().Exec(ctx, `delete from death_events where id = $1::uuid`, *accepted.Results[0].ServerEventID)
+	if !isPostgresCode(err, "23514") {
+		t.Fatalf("expected deleting the offset event to fail with 23514, got %v", err)
+	}
+	if count := countRows(t, ctx, `select count(*)::int from death_events`); count != 1 {
+		t.Fatalf("expected the event to survive, got %d", count)
+	}
+}
