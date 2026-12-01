@@ -192,7 +192,7 @@ These are implementation constraints. They do **not** amend [`CONTRACT.md`](./CO
 - Companion and server **generators** should emit RFC 4122 version-4 UUIDs, matching the synthetic examples (`…-4000-8000-…`).
 - Rejecting nil UUIDs or non-v4 IDs on the wire requires an explicit v1 contract amendment, not a handler-only surprise.
 
-Implemented as specified: ingest uses the schema pattern (`companion.IsWireUUID`), not `isValidUUID`. The website correction route, which is not companion wire, keeps `isValidUUID`.
+Implemented as specified: ingest validates UUIDs with the schema pattern in `internal/companion/schema.go`, not `isValidUUID`. The website correction route, which is not companion wire, keeps `isValidUUID`.
 
 ### Phase 3 decisions (implementation, not wire changes)
 
@@ -210,8 +210,11 @@ Choices the frozen contract and ADRs left open, made while the owner was unavail
 | Concurrency | Transaction-scoped advisory locks per `clientEventId` (key = first 8 bytes of the digest), taken in sorted order, so concurrent installations uploading the same death accept it once. |
 | needs_review precedence | `unknown_character`, then `unmapped_challenge_map`, then `season_needs_review`. |
 | Quarantine re-upload | Re-uploading an open review item re-evaluates it; if it now resolves it is accepted and the item is marked `resolved`. A changed fingerprint for a quarantined `clientEventId` is `event_id_conflict`. |
+| Deletes | `death_events` and `death_event_corrections` foreign keys do not cascade: deleting a player, season, `season_dungeons` link, or event that has ingested history fails (23503) instead of silently erasing events and audit. Causes still cascade with their event. |
+| Write shape | Events are decided in memory from prefetched state, then written with bulk `unnest` statements (runs, events, causes, review upserts, review resolution), so round trips do not grow with batch size. Verified under pgx simple-protocol mode (Supabase pooler). |
+| Large ordinals | Ordinals have no schema maximum; values above 2^31-1 (clamped above int64) are a per-event `invalid_ordinal`, never a whole-request 422. |
 | Envelope strictness | Duplicate JSON object keys → `schema_validation_failed`. Integral JSON numbers (for example `1.0`) satisfy `integer`. `environmentalType` is limited to 64 UTF-8 bytes (CONTRACT limits) which is never looser than the schema's 64 characters. Invalid UTF-8 → `invalid_json`. |
-| Rate limit | In-memory token bucket per TCP peer address, before auth; 30/min, burst 10, configurable. Not shared across instances; `X-Forwarded-For` is not trusted. |
+| Rate limit | In-memory token bucket per TCP peer address, after companion auth (unauthenticated requests cannot drain it); 30/min, burst 10, configurable. Not shared across instances; `X-Forwarded-For` is not trusted. |
 | Errors | Ingest uses the contract envelope; the correction route and PATCH keep `{error, message}` with stable codes (`stale_revision`, `stale_event_revision`, `correction_idempotency_conflict`, `transition_not_allowed`, `negative_aggregate`). |
 | Corrections route | `POST /api/death-events/{eventId}/corrections` behind `API_KEY`; `actor` is client-supplied (1–128 chars). A correction that would make a displayed total negative (for example after a manual PATCH lowered the cell) is rejected with 409 `negative_aggregate`. |
 | Supabase exposure | RLS enabled on new tables and on `characters` (GUIDs); the view is `security_invoker`. |

@@ -189,7 +189,7 @@ only records server behavior and decisions.
   separate from `API_KEY` (neither key works on the other's routes). Empty or
   missing `COMPANION_API_KEY` → **503** `companion_api_unconfigured` on this route
   only; browser writes are unaffected.
-- **Rate limit:** in-memory token bucket per client address, before auth.
+- **Rate limit:** in-memory token bucket per client address, applied after auth so unauthenticated traffic (401) never drains it. Behind a proxy all callers share one address, so the bucket is effectively shared by all companions.
   Defaults 30 requests/minute with burst 10
   (`COMPANION_RATE_LIMIT_PER_MINUTE`, `COMPANION_RATE_LIMIT_BURST`). **429**
   `rate_limit_exceeded` with `Retry-After`. Not shared across server instances.
@@ -202,7 +202,7 @@ only records server behavior and decisions.
   `clientEventId` twice with different content (**409** `event_id_conflict`).
 - **Per-event semantics** (HTTP 200 `rejected`): `clientRunId` / `clientEventId`
   hash recomputation, real calendar instants, `death_before_run_start`, cause
-  rank duplicates/gaps, ordinal ≤ 2³¹−1.
+  rank duplicates/gaps, ordinal ≤ 2³¹−1 (any larger schema-valid ordinal is a per-event `invalid_ordinal`).
 - **One transaction per batch.** Results are in input order:
   - `accepted` — canonical `death_events` row with `category = death`,
     `revision = 1`; the aggregate cell is re-derived and its revision bumped once

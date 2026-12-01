@@ -47,7 +47,7 @@ Handlers depend on a `StatsRepository` interface so unit tests can use fakes wit
 | `companion_review_items` | Quarantine for `needs_review` events; never aggregated |
 | `death_event_corrections` | Append-only correction audit, also the correction idempotency store |
 
-Stats rows FK into `season_dungeons`, so you cannot record stats for a dungeon outside that season. Full DDL: [`backend/db/schema.sql`](../backend/db/schema.sql).
+Stats rows FK into `season_dungeons`, so you cannot record stats for a dungeon outside that season. Canonical `death_events` and their correction audit deliberately do **not** cascade: deleting a player, season, or season dungeon link that has ingested history fails instead of erasing it. Full DDL: [`backend/db/schema.sql`](../backend/db/schema.sql).
 
 Security helpers and RPCs live in [`backend/db/migrations/002_functions_and_security.sql`](../backend/db/migrations/002_functions_and_security.sql). App writes go through repository transactions, not PostgREST. `increment_player_dungeon_stats` (002) writes the snapshot directly and bypasses the ledger; the API never calls it and it must not be used after migration 005.
 
@@ -76,9 +76,9 @@ ignored events count toward neither
 
 ```mermaid
 flowchart LR
-  companion[Companion app] -->|POST /api/companion/v1/deaths/batch COMPANION_API_KEY| rl[Rate limit]
-  rl --> auth[Companion auth]
-  auth --> handler[companion_ingest handler: transport + envelope checks]
+  companion[Companion app] -->|POST /api/companion/v1/deaths/batch COMPANION_API_KEY| auth[Companion auth]
+  auth --> rl[Rate limit]
+  rl --> handler[companion_ingest handler: transport + envelope checks]
   handler --> repo[IngestRepository: one transaction]
   repo --> events[(death_events)]
   repo --> review[(companion_review_items)]
