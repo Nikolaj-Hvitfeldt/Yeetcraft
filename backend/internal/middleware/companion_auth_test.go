@@ -38,7 +38,7 @@ func newCompanionTestRouter(apiKey string, companionKey string, limiter *Compani
 	if limiter == nil {
 		limiter = NewCompanionRateLimiter(6000, 1000)
 	}
-	router.With(limiter.Middleware, CompanionAPIKey(companionKey)).Post(companionRoute, func(responseWriter http.ResponseWriter, _ *http.Request) {
+	router.With(CompanionAPIKey(companionKey), limiter.Middleware).Post(companionRoute, func(responseWriter http.ResponseWriter, _ *http.Request) {
 		ingestCalls++
 		responseWriter.WriteHeader(http.StatusOK)
 	})
@@ -144,6 +144,13 @@ func TestCompanionRateLimit(t *testing.T) {
 	router, ingestCalls := newCompanionTestRouter(testAPIKey, testCompanionKey, limiter)
 	headers := map[string]string{"X-API-Key": testCompanionKey}
 
+	// Unauthenticated traffic is rejected by auth and never drains the bucket.
+	for attempt := 0; attempt < 20; attempt++ {
+		if recorder := doRequest(router, http.MethodPost, companionRoute, nil); recorder.Code != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated request %d: expected 401, got %d", attempt, recorder.Code)
+		}
+	}
+
 	for attempt := 0; attempt < 2; attempt++ {
 		if recorder := doRequest(router, http.MethodPost, companionRoute, headers); recorder.Code != http.StatusOK {
 			t.Fatalf("burst request %d: expected 200, got %d", attempt, recorder.Code)
@@ -162,11 +169,5 @@ func TestCompanionRateLimit(t *testing.T) {
 	current = current.Add(time.Second)
 	if recorder := doRequest(router, http.MethodPost, companionRoute, headers); recorder.Code != http.StatusOK {
 		t.Fatalf("expected refill after one second, got %d", recorder.Code)
-	}
-
-	// Unauthenticated floods are limited too (limit runs before auth).
-	unauthenticated := doRequest(router, http.MethodPost, companionRoute, nil)
-	if unauthenticated.Code != http.StatusTooManyRequests {
-		t.Fatalf("expected limiter before auth, got %d", unauthenticated.Code)
 	}
 }

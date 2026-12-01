@@ -66,8 +66,10 @@ func main() {
 		appConfig.Companion.RateLimitBurst,
 	)
 	companionRouter := router.With(
-		companionRateLimiter.Middleware,
+		// Auth first: unauthenticated traffic is rejected before it can drain the
+		// shared bucket (behind a proxy every caller has the same peer address).
 		appmiddleware.CompanionAPIKey(appConfig.CompanionAPIKey),
+		companionRateLimiter.Middleware,
 	)
 	companionRouter.Post("/api/companion/v1/deaths/batch", companionIngestHandler.IngestDeathsBatch)
 	if strings.TrimSpace(appConfig.CompanionAPIKey) == "" {
