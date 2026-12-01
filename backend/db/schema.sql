@@ -159,13 +159,16 @@ create table companion_runs (
 
 -- Canonical accepted death events. category is website-owned after ingest (ADR 001);
 -- revision is the per-event compare-and-set token for corrections.
+-- Foreign keys deliberately do not cascade: deleting a player, season, or
+-- season_dungeons link that has canonical events (or their correction audit) fails
+-- instead of silently erasing ingested history.
 create table death_events (
   id uuid primary key default gen_random_uuid(),
   client_event_id text not null unique,
   fingerprint text not null,
   run_id uuid not null references companion_runs(id),
   character_id uuid not null references characters(id),
-  player_id uuid not null references players(id) on delete cascade,
+  player_id uuid not null references players(id),
   season_id uuid not null,
   dungeon_id uuid not null,
   character_guid text not null,
@@ -181,8 +184,7 @@ create table death_events (
   updated_at timestamptz not null default now(),
 
   foreign key (season_id, dungeon_id)
-    references season_dungeons(season_id, dungeon_id)
-    on delete cascade,
+    references season_dungeons(season_id, dungeon_id),
   constraint death_events_client_event_id_chk check (client_event_id ~ '^sha256:[0-9a-f]{64}$'),
   constraint death_events_fingerprint_chk check (fingerprint ~ '^[0-9a-f]{64}$'),
   constraint death_events_ordinal_chk check (ordinal >= 0),
@@ -265,7 +267,7 @@ create table death_event_corrections (
   id uuid primary key default gen_random_uuid(),
   idempotency_key uuid not null unique,
   request_fingerprint text not null,
-  death_event_id uuid not null references death_events(id) on delete cascade,
+  death_event_id uuid not null references death_events(id),
   actor text not null,
   from_category text not null,
   to_category text not null,
