@@ -57,6 +57,13 @@ function writeStored(key: string, value: string): void {
     memoryOnlyKeys.delete(key)
   } catch {
     memoryOnlyKeys.add(key)
+    // Drop any older persisted value so it cannot come back on reload (for
+    // example the key the editor just chose to replace).
+    try {
+      globalThis.localStorage.removeItem(key)
+    } catch {
+      // Blocked: nothing persisted to remove.
+    }
   }
 }
 
@@ -209,6 +216,10 @@ function handleStorageEvent(event: StorageEvent): void {
     event.key === TOKEN_STORAGE_KEY ||
     event.key === TOKEN_REJECTED_STORAGE_KEY
   ) {
+    // Another tab wrote storage, so it is the newer truth than this tab's
+    // memory-only copy.
+    if (event.key === null) memoryOnlyKeys.clear()
+    else memoryOnlyKeys.delete(event.key)
     notifyWriteAccessChanged()
   }
 }

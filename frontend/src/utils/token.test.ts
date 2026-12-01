@@ -191,6 +191,22 @@ describe('captureTokenFromUrl', () => {
     acceptPendingLinkToken()
 
     expect(getAccessToken()).toBe('other-key')
+    // The replaced key must not come back on reload.
+    expect(localStorage.getItem('yeetcraft_token')).toBeNull()
+  })
+
+  it('follows another tab that saved a key after this tab fell back to memory', () => {
+    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    mockLocation('http://example.com/#token=memory-key')
+    captureTokenFromUrl()
+    setItem.mockRestore()
+
+    localStorage.setItem('yeetcraft_token', 'other-tab-key')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'yeetcraft_token' }))
+
+    expect(getAccessToken()).toBe('other-tab-key')
   })
 
   it('strips the URL even when reading it throws', () => {
