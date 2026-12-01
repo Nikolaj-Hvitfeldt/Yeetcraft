@@ -12,8 +12,8 @@
  * reads (X-API-Key header, never in API URLs). Public reads do not use it.
  */
 
-export const TOKEN_STORAGE_KEY = 'yeetcraft_token'
-export const TOKEN_REJECTED_STORAGE_KEY = 'yeetcraft_token_rejected'
+const TOKEN_STORAGE_KEY = 'yeetcraft_token'
+const TOKEN_REJECTED_STORAGE_KEY = 'yeetcraft_token_rejected'
 const TOKEN_PARAM = 'token'
 
 type WriteAccessListener = (canWrite: boolean) => void
@@ -27,12 +27,18 @@ const writeAccessListeners = new Set<WriteAccessListener>()
 const memoryStore = new Map<string, string>()
 /** Set once reading `localStorage` throws; from then on reads use `memoryStore`. */
 let storageUnavailable = false
+/**
+ * Keys whose last write failed while reads still work (Safari private mode
+ * with a zero quota, a full quota). Reads of these keys use `memoryStore`, so
+ * the value this tab just set wins over a stale or missing persisted one.
+ */
+const memoryOnlyKeys = new Set<string>()
 
 /** A link key that differs from the stored one, waiting for the editor to confirm. */
 let pendingLinkToken: string | null = null
 
 function readStored(key: string): string | null {
-  if (!storageUnavailable) {
+  if (!storageUnavailable && !memoryOnlyKeys.has(key)) {
     try {
       return globalThis.localStorage.getItem(key)
     } catch {
@@ -42,19 +48,21 @@ function readStored(key: string): string | null {
   return memoryStore.get(key) ?? null
 }
 
-// Writes always try localStorage too: a write can fail on its own (quota) while
-// reads still work, so only a failing read switches this tab to memory.
+// Writes always try localStorage too, so a key can go back to persisted
+// storage as soon as a write succeeds again.
 function writeStored(key: string, value: string): void {
   memoryStore.set(key, value)
   try {
     globalThis.localStorage.setItem(key, value)
+    memoryOnlyKeys.delete(key)
   } catch {
-    // Blocked or full: the in-memory copy covers reads once storage reads fail.
+    memoryOnlyKeys.add(key)
   }
 }
 
 function removeStored(key: string): void {
   memoryStore.delete(key)
+  memoryOnlyKeys.delete(key)
   try {
     globalThis.localStorage.removeItem(key)
   } catch {
@@ -65,6 +73,7 @@ function removeStored(key: string): void {
 /** Test-only: forget the in-memory fallback and any pending link key. */
 export function __resetTokenStoreForTests(): void {
   memoryStore.clear()
+  memoryOnlyKeys.clear()
   storageUnavailable = false
   pendingLinkToken = null
 }
@@ -168,15 +177,6 @@ export function hasWriteAccess(): boolean {
  */
 export function isAccessTokenRejected(): boolean {
   return readStored(TOKEN_REJECTED_STORAGE_KEY) === '1'
-}
-
-/**
- * Clears the stored write-access token and notifies subscribers.
- */
-export function clearAccessToken(): void {
-  if (readStored(TOKEN_STORAGE_KEY) === null) return
-  removeStored(TOKEN_STORAGE_KEY)
-  notifyWriteAccessChanged()
 }
 
 /**

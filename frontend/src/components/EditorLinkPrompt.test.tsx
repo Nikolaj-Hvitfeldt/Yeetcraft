@@ -68,6 +68,24 @@ describe('EditorLinkPrompt', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
+  it('moves focus to "Keep current" when it opens and returns it when it closes', () => {
+    localStorage.setItem('yeetcraft_token', 'current-key')
+    const outside = document.createElement('button')
+    outside.textContent = 'outside'
+    document.body.appendChild(outside)
+    outside.focus()
+    renderPrompt()
+
+    openLink('http://example.com/#token=other-key')
+
+    expect(screen.getByRole('button', { name: 'Keep current' })).toHaveFocus()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep current' }))
+
+    expect(outside).toHaveFocus()
+    outside.remove()
+  })
+
   it('keeps the current key when the editor declines', () => {
     localStorage.setItem('yeetcraft_token', 'current-key')
     renderPrompt()
