@@ -20,12 +20,16 @@ func TestRequireTestMode(t *testing.T) {
 }
 
 func TestRequireTestDatabaseName(t *testing.T) {
-	if err := RequireTestDatabaseName("yeetcraft_test"); err != nil {
-		t.Fatalf("expected yeetcraft_test to pass: %v", err)
+	for _, name := range []string{"yeetcraft_test", "yeetcraft_fix_b_test"} {
+		if err := RequireTestDatabaseName(name); err != nil {
+			t.Fatalf("expected %s to pass: %v", name, err)
+		}
 	}
 
-	if err := RequireTestDatabaseName("yeetcraft"); err == nil {
-		t.Fatal("expected yeetcraft without _test to fail")
+	for _, name := range []string{"yeetcraft", "postgres", "_test", "prod_testimonials", "yeetcraft_test_copy", "yeetcraft_TEST"} {
+		if err := RequireTestDatabaseName(name); err == nil {
+			t.Fatalf("expected %q to be refused", name)
+		}
 	}
 }
 
@@ -38,8 +42,9 @@ func TestLoadTestDatabaseConfigRequiresTestMode(t *testing.T) {
 	}
 }
 
-func TestLoadTestDatabaseConfigPrefersTestDatabaseURL(t *testing.T) {
+func TestLoadTestDatabaseConfigUsesTestDatabaseURL(t *testing.T) {
 	t.Setenv(testModeEnvKey, "1")
+	t.Setenv(allowRemoteEnvKey, "")
 	t.Setenv("TEST_DATABASE_URL", "postgres://localhost/yeetcraft_test")
 	t.Setenv("DATABASE_URL", "postgres://localhost/other")
 
@@ -50,6 +55,77 @@ func TestLoadTestDatabaseConfigPrefersTestDatabaseURL(t *testing.T) {
 
 	if databaseConfig.URL != "postgres://localhost/yeetcraft_test" {
 		t.Fatalf("expected TEST_DATABASE_URL to win, got %q", databaseConfig.URL)
+	}
+}
+
+func TestLoadTestDatabaseConfigNeverFallsBackToDatabaseURL(t *testing.T) {
+	t.Setenv(testModeEnvKey, "1")
+	t.Setenv("TEST_DATABASE_URL", "")
+	t.Setenv("DATABASE_URL", "postgres://localhost/yeetcraft_test")
+
+	if databaseConfig, err := LoadTestDatabaseConfig(); err == nil {
+		t.Fatalf("expected an error without TEST_DATABASE_URL, got config %q", databaseConfig.URL)
+	}
+}
+
+func TestLoadTestDatabaseConfigRefusesRemoteHosts(t *testing.T) {
+	t.Setenv(testModeEnvKey, "1")
+	t.Setenv(allowRemoteEnvKey, "")
+
+	remote := []string{
+		"postgres://postgres:secret@db.example.com:5432/yeetcraft_test",
+		"postgresql://postgres.ref:secret@aws-0-eu.pooler.supabase.com:6543/yeetcraft_test",
+		"postgres://10.0.0.5/yeetcraft_test",
+		"postgres://127.0.0.1,db.example.com/yeetcraft_test",
+		"host=db.example.com dbname=yeetcraft_test",
+		"postgres://localhost.example.com/yeetcraft_test",
+	}
+	for _, databaseURL := range remote {
+		t.Setenv("TEST_DATABASE_URL", databaseURL)
+		_, err := LoadTestDatabaseConfig()
+		if err == nil {
+			t.Fatalf("expected %q to be refused", databaseURL)
+		}
+		if strings.Contains(err.Error(), "secret") {
+			t.Fatalf("guard error must not echo credentials: %v", err)
+		}
+	}
+
+	t.Setenv(allowRemoteEnvKey, "1")
+	t.Setenv("TEST_DATABASE_URL", remote[0])
+	if _, err := LoadTestDatabaseConfig(); err != nil {
+		t.Fatalf("%s=1 must allow a remote test database: %v", allowRemoteEnvKey, err)
+	}
+}
+
+func TestLoadTestDatabaseConfigAllowsLoopbackHosts(t *testing.T) {
+	t.Setenv(testModeEnvKey, "1")
+	t.Setenv(allowRemoteEnvKey, "")
+
+	for _, databaseURL := range []string{
+		"postgres://postgres@127.0.0.1:55432/yeetcraft_test?sslmode=disable",
+		"postgres://localhost/yeetcraft_test",
+		"postgres://LOCALHOST/yeetcraft_test",
+		"postgres://db.localhost/yeetcraft_test",
+		"postgres://[::1]:5432/yeetcraft_test",
+		"postgres://127.0.0.2/yeetcraft_test",
+		"host=/var/run/postgresql dbname=yeetcraft_test",
+	} {
+		t.Setenv("TEST_DATABASE_URL", databaseURL)
+		if _, err := LoadTestDatabaseConfig(); err != nil {
+			t.Fatalf("expected %q to be allowed: %v", databaseURL, err)
+		}
+	}
+}
+
+func TestLoadTestDatabaseConfigRefusesUnparseableURLWithoutEchoingIt(t *testing.T) {
+	t.Setenv(testModeEnvKey, "1")
+	t.Setenv(allowRemoteEnvKey, "")
+	t.Setenv("TEST_DATABASE_URL", "postgres://user:secret@%zz/yeetcraft_test")
+
+	_, err := LoadTestDatabaseConfig()
+	if err == nil || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("expected a parse refusal without credentials, got %v", err)
 	}
 }
 

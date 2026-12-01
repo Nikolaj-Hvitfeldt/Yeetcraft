@@ -8,8 +8,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"yeetcraft/backend/internal/slug"
 )
 
 var (
@@ -636,35 +634,23 @@ func (statsRepository StatsRepository) resolvePlayerIDByDisplaySlug(ctx context.
 		return "", ErrNotFound
 	}
 
+	// players.slug is a stored generated column with a unique index (migration 006),
+	// computed with the same rule as slug.ToSlug, so at most one player matches.
 	const query = `
-		select id::text, display_name
+		select id::text
 		from players
-		order by display_name asc
+		where slug = $1
 	`
 
-	rows, err := statsRepository.pool.Query(ctx, query)
-	if err != nil {
-		return "", fmt.Errorf("query players for slug lookup: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var playerID string
-		var displayName string
-		if err := rows.Scan(&playerID, &displayName); err != nil {
-			return "", fmt.Errorf("scan player for slug lookup: %w", err)
+	var playerID string
+	if err := statsRepository.pool.QueryRow(ctx, query, playerSlug).Scan(&playerID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrNotFound
 		}
-
-		if slug.ToSlug(displayName) == playerSlug {
-			return playerID, nil
-		}
+		return "", fmt.Errorf("query player by slug: %w", err)
 	}
 
-	if err := rows.Err(); err != nil {
-		return "", fmt.Errorf("iterate players for slug lookup: %w", err)
-	}
-
-	return "", ErrNotFound
+	return playerID, nil
 }
 
 func (statsRepository StatsRepository) getPlayer(ctx context.Context, playerID string) (PlayerSummary, error) {

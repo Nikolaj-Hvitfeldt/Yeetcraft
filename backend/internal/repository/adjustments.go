@@ -92,6 +92,50 @@ func lockAggregateCell(ctx context.Context, transaction pgx.Tx, cell aggregateCe
 	return revision, nil
 }
 
+// lockAggregateCells is lockAggregateCell for many cells in two statements. Rows
+// are locked in (player_id, season_id, dungeon_id) uuid order, which is the
+// sortCells order (uuid text compares bytewise like the uuid itself), so it
+// interleaves safely with per-cell lockers.
+func lockAggregateCells(ctx context.Context, transaction pgx.Tx, cells []aggregateCell) error {
+	if len(cells) == 0 {
+		return nil
+	}
+
+	playerIDs := make([]string, 0, len(cells))
+	seasonIDs := make([]string, 0, len(cells))
+	dungeonIDs := make([]string, 0, len(cells))
+	for _, cell := range cells {
+		playerIDs = append(playerIDs, cell.PlayerID)
+		seasonIDs = append(seasonIDs, cell.SeasonID)
+		dungeonIDs = append(dungeonIDs, cell.DungeonID)
+	}
+
+	if _, err := transaction.Exec(ctx, `
+		insert into player_dungeon_stats (player_id, season_id, dungeon_id)
+		select cells.player_id, cells.season_id, cells.dungeon_id
+		from unnest($1::uuid[], $2::uuid[], $3::uuid[]) as cells(player_id, season_id, dungeon_id)
+		order by cells.player_id, cells.season_id, cells.dungeon_id
+		on conflict (player_id, season_id, dungeon_id) do nothing
+	`, playerIDs, seasonIDs, dungeonIDs); err != nil {
+		return fmt.Errorf("ensure aggregate cells: %w", err)
+	}
+
+	if _, err := transaction.Exec(ctx, `
+		select 1
+		from player_dungeon_stats stats
+		join unnest($1::uuid[], $2::uuid[], $3::uuid[]) as cells(player_id, season_id, dungeon_id)
+			on stats.player_id = cells.player_id
+			and stats.season_id = cells.season_id
+			and stats.dungeon_id = cells.dungeon_id
+		order by stats.player_id, stats.season_id, stats.dungeon_id
+		for update of stats
+	`, playerIDs, seasonIDs, dungeonIDs); err != nil {
+		return fmt.Errorf("lock aggregate cells: %w", err)
+	}
+
+	return nil
+}
+
 func loadCellComponents(ctx context.Context, transaction pgx.Tx, cell aggregateCell) (cellComponents, error) {
 	var components cellComponents
 	err := transaction.QueryRow(ctx, `

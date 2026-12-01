@@ -34,16 +34,16 @@ values
 on conflict (id) do update set
   display_name = excluded.display_name;
 
--- Characters (synthetic IDs and synthetic combat-log GUIDs on realm segment 9999)
+-- Characters (synthetic IDs, names, and combat-log GUIDs on realm segment 9999)
 insert into characters (id, player_id, name, class_key, display_order, active, guid)
 values
-  ('eeee0004-0000-4000-8000-000000000001', 'eeee0002-0000-4000-8000-000000000001', 'MostDope', 'warlock', 0, true, 'Player-9999-00000001'),
-  ('eeee0004-0000-4000-8000-000000000002', 'eeee0002-0000-4000-8000-000000000001', 'Nudelkriger', 'priest', 1, true, 'Player-9999-00000002'),
-  ('eeee0004-0000-4000-8000-000000000003', 'eeee0002-0000-4000-8000-000000000002', 'Zorker', 'priest', 0, true, 'Player-9999-00000003'),
-  ('eeee0004-0000-4000-8000-000000000004', 'eeee0002-0000-4000-8000-000000000002', 'Rauw', 'shaman', 1, true, 'Player-9999-00000004'),
-  ('eeee0004-0000-4000-8000-000000000005', 'eeee0002-0000-4000-8000-000000000003', 'Ungeork', 'hunter', 0, true, 'Player-9999-00000005'),
-  ('eeee0004-0000-4000-8000-000000000006', 'eeee0002-0000-4000-8000-000000000004', 'Freecry', 'demonhunter', 0, true, 'Player-9999-00000006'),
-  ('eeee0004-0000-4000-8000-000000000007', 'eeee0002-0000-4000-8000-000000000004', 'LouiLoui', 'evoker', 1, true, 'Player-9999-00000007')
+  ('eeee0004-0000-4000-8000-000000000001', 'eeee0002-0000-4000-8000-000000000001', 'Testchar A1', 'warlock', 0, true, 'Player-9999-00000001'),
+  ('eeee0004-0000-4000-8000-000000000002', 'eeee0002-0000-4000-8000-000000000001', 'Testchar A2', 'priest', 1, true, 'Player-9999-00000002'),
+  ('eeee0004-0000-4000-8000-000000000003', 'eeee0002-0000-4000-8000-000000000002', 'Testchar B1', 'priest', 0, true, 'Player-9999-00000003'),
+  ('eeee0004-0000-4000-8000-000000000004', 'eeee0002-0000-4000-8000-000000000002', 'Testchar B2', 'shaman', 1, true, 'Player-9999-00000004'),
+  ('eeee0004-0000-4000-8000-000000000005', 'eeee0002-0000-4000-8000-000000000003', 'Testchar C1', 'hunter', 0, true, 'Player-9999-00000005'),
+  ('eeee0004-0000-4000-8000-000000000006', 'eeee0002-0000-4000-8000-000000000004', 'Testchar D1', 'demonhunter', 0, true, 'Player-9999-00000006'),
+  ('eeee0004-0000-4000-8000-000000000007', 'eeee0002-0000-4000-8000-000000000004', 'Testchar D2', 'evoker', 1, true, 'Player-9999-00000007')
 on conflict (id) do update set
   player_id = excluded.player_id,
   name = excluded.name,
